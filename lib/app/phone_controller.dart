@@ -1921,22 +1921,55 @@ class PhoneController extends ChangeNotifier {
   String autoDndAlertMessage = '';
 
   String _autoDndSavedPresence = '';
+  String _autoDndAppliedPresence = '';
   bool _autoDndPbxApplied = false;
   Timer? _autoDndTimer;
+  DateTime? _micBusySince;
   bool _autoDndBusy = false;
+
+  /// Stato PBX attualmente bersagliato dall'Auto-DND (es. `do_not_disturb`).
+  String get autoDndTargetPresence =>
+      _autoDndAppliedPresence.isNotEmpty
+          ? _autoDndAppliedPresence
+          : settings.autoDndMicPresence;
+
+  /// Elenco app esterne (escluse whitelist e DrinPhone) che usano il microfono ora.
+  List<String> activeExternalMicApps({bool includeWhitelisted = false}) =>
+      activeExternalMicAppsWindows(
+        whitelist: includeWhitelisted ? const [] : settings.autoDndMicWhitelist,
+      );
+
+  static String _autoDndPresenceLabel(String status) => switch (status) {
+    'do_not_disturb' => tr('Non disturbare'),
+    'away' => tr('Assente'),
+    'business_trip' => tr('In trasferta'),
+    'lunch' => tr('Pausa pranzo'),
+    'off_work' => tr('Fuori ufficio'),
+    'available' => tr('Disponibile'),
+    _ => tr('Non disturbare'),
+  };
 
   Future<void> setAutoDndPreferences({
     bool? onExternalMic,
     bool? scheduleEnabled,
     int? fromMinute,
     int? toMinute,
+    String? micPresence,
+    String? schedulePresence,
+    List<String>? micWhitelist,
+    int? micHoldSeconds,
   }) async {
     settings = settings.copyWith(
       autoDndOnExternalMic: onExternalMic,
       autoDndScheduleEnabled: scheduleEnabled,
       autoDndFromMinute: fromMinute,
       autoDndToMinute: toMinute,
+      autoDndMicPresence: micPresence,
+      autoDndSchedulePresence: schedulePresence,
+      autoDndMicWhitelist: micWhitelist,
+      autoDndMicHoldSeconds: micHoldSeconds,
     );
+    if (onExternalMic == false) _micBusySince = null;
     await _store.save(settings);
     _syncAutoDndTimer();
     await evaluateAutoDnd();
@@ -1966,44 +1999,76 @@ class PhoneController extends ChangeNotifier {
             settings.autoDndFromMinute,
             settings.autoDndToMinute,
           );
-      final micOn =
+      final rawMicBusy =
           settings.autoDndOnExternalMic &&
           calls.isEmpty &&
-          (externalMicBusyProbe?.call() ?? isExternalMicInUseWindows());
+          (externalMicBusyProbe?.call() ??
+              isExternalMicInUseWindows(
+                whitelist: settings.autoDndMicWhitelist,
+              ));
+      var micOn = false;
+      if (rawMicBusy) {
+        final now = _clock();
+        _micBusySince ??= now;
+        final hold = Duration(seconds: settings.autoDndMicHoldSeconds.clamp(0, 60));
+        micOn = now.difference(_micBusySince!) >= hold;
+      } else {
+        _micBusySince = null;
+      }
       final wantDnd = scheduleOn || micOn;
+      final targetPresence = micOn
+          ? (settings.autoDndMicPresence.isNotEmpty
+                ? settings.autoDndMicPresence
+                : 'do_not_disturb')
+          : (settings.autoDndSchedulePresence.isNotEmpty
+                ? settings.autoDndSchedulePresence
+                : 'do_not_disturb');
+      final presenceLabel = _autoDndPresenceLabel(targetPresence);
 
       if (wantDnd && !autoDndActive) {
         final cur = ownPresence;
         _autoDndSavedPresence = cur;
+        _autoDndAppliedPresence = targetPresence;
         _autoDndPbxApplied = false;
         autoDndActive = true;
         autoDndReason = micOn ? 'mic' : 'schedule';
         autoDndAlertId++;
         autoDndAlertMessage = micOn
-            ? tr('Microfono in uso da un’altra app: Non disturbare attivo.')
-            : tr('Fascia oraria attiva: Non disturbare attivo.');
+            ? (targetPresence == 'do_not_disturb'
+                  ? tr('Microfono in uso da un’altra app: Non disturbare attivo.')
+                  : tr('Microfono in uso da un’altra app: {p} attivo.', {
+                      'p': presenceLabel,
+                    }))
+            : (targetPresence == 'do_not_disturb'
+                  ? tr('Fascia oraria attiva: Non disturbare attivo.')
+                  : tr('Fascia oraria attiva: {p} attivo.', {
+                      'p': presenceLabel,
+                    }));
         final d = ownDetail;
         if (d != null) {
-          if (cur == 'do_not_disturb') {
+          if (cur == targetPresence) {
             _autoDndPbxApplied = true;
           } else {
             try {
-              await updateOwnExtension(d.withPresence('do_not_disturb'));
+              await updateOwnExtension(d.withPresence(targetPresence));
               _autoDndPbxApplied = true;
             } catch (_) {}
           }
         }
         notifyListeners();
-      } else if (wantDnd && autoDndActive && !_autoDndPbxApplied) {
+      } else if (wantDnd &&
+          autoDndActive &&
+          (!_autoDndPbxApplied || _autoDndAppliedPresence != targetPresence)) {
+        _autoDndAppliedPresence = targetPresence;
         final d = ownDetail;
         if (d != null) {
           final cur = ownPresence;
           if (_autoDndSavedPresence.isEmpty) _autoDndSavedPresence = cur;
-          if (cur == 'do_not_disturb') {
+          if (cur == targetPresence) {
             _autoDndPbxApplied = true;
           } else {
             try {
-              await updateOwnExtension(d.withPresence('do_not_disturb'));
+              await updateOwnExtension(d.withPresence(targetPresence));
               _autoDndPbxApplied = true;
               notifyListeners();
             } catch (_) {}
@@ -2014,15 +2079,17 @@ class PhoneController extends ChangeNotifier {
         autoDndReason = '';
         autoDndAlertMessage = '';
         final wasApplied = _autoDndPbxApplied;
+        final appliedPresence = _autoDndAppliedPresence;
         _autoDndPbxApplied = false;
+        _autoDndAppliedPresence = '';
         final restore = _autoDndSavedPresence;
         _autoDndSavedPresence = '';
         final d = ownDetail;
         if (wasApplied &&
             d != null &&
-            ownPresence == 'do_not_disturb' &&
+            ownPresence == appliedPresence &&
             restore.isNotEmpty &&
-            restore != 'do_not_disturb') {
+            restore != appliedPresence) {
           try {
             await updateOwnExtension(d.withPresence(restore));
           } catch (_) {}
@@ -2864,7 +2931,11 @@ class PhoneController extends ChangeNotifier {
           : e;
     }
     notifyListeners();
-    if (isNew && e.phase == CallPhase.incoming && autoDndActive && !_autoDndPbxApplied) {
+    if (isNew &&
+        e.phase == CallPhase.incoming &&
+        autoDndActive &&
+        !_autoDndPbxApplied &&
+        autoDndTargetPresence == 'do_not_disturb') {
       unawaited(_engine.hangup(e.id));
       return;
     }

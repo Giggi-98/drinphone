@@ -100,18 +100,23 @@ class _ZoomKeysState extends State<ZoomKeys> {
   @override
   Widget build(BuildContext context) {
     final c = context.drin;
-    return Stack(
-      children: [
-        Listener(
-          behavior: HitTestBehavior.translucent,
-          onPointerSignal: _onSignal,
-          onPointerDown: (e) => lastPress.value = (e.position, DateTime.now()),
-          child: ScrollConfiguration(
-            behavior: const _ZoomScrollBehavior(),
-            child: widget.child,
+    return SizedBox.expand(
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          Positioned.fill(
+            child: Listener(
+              behavior: HitTestBehavior.translucent,
+              onPointerSignal: _onSignal,
+              onPointerDown: (e) =>
+                  lastPress.value = (e.position, DateTime.now()),
+              child: ScrollConfiguration(
+                behavior: const _ZoomScrollBehavior(),
+                child: widget.child,
+              ),
+            ),
           ),
-        ),
-        Positioned(
+          Positioned(
           top: DrinSpace.s5,
           left: 0,
           right: 0,
@@ -131,7 +136,8 @@ class _ZoomKeysState extends State<ZoomKeys> {
             ),
           ),
         ),
-      ],
+        ],
+      ),
     );
   }
 }

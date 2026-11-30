@@ -118,6 +118,14 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
     case WM_FONTCHANGE:
       flutter_controller_->engine()->ReloadSystemFonts();
       break;
+    case WM_SIZE:
+    case WM_EXITSIZEMOVE: {
+      LRESULT res = Win32Window::MessageHandler(hwnd, message, wparam, lparam);
+      if (flutter_controller_ && wparam != SIZE_MINIMIZED) {
+        flutter_controller_->ForceRedraw();
+      }
+      return res;
+    }
     case WM_HOTKEY: {
       const char* action = nullptr;
       if (wparam == 1) action = "answerHangup";

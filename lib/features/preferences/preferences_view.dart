@@ -1703,6 +1703,7 @@ class _FeaturesTabState extends State<_FeaturesTab> {
   late final _crmUrl = TextEditingController(
     text: widget.phone.settings.crmUrlTemplate,
   );
+  final _whitelistCtl = TextEditingController();
   bool _crmDirty = false;
   bool _crmInvalid = false;
 
@@ -1717,7 +1718,68 @@ class _FeaturesTabState extends State<_FeaturesTab> {
   @override
   void dispose() {
     _crmUrl.dispose();
+    _whitelistCtl.dispose();
     super.dispose();
+  }
+
+  Future<void> _addWhitelistEntries(String raw) async {
+    final parts = raw
+        .split(RegExp(r'[,;\n]+'))
+        .map((e) => e.trim())
+        .where((e) => e.isNotEmpty)
+        .toList();
+    if (parts.isEmpty) return;
+    final cur = [...widget.phone.settings.autoDndMicWhitelist];
+    for (final p in parts) {
+      if (!cur.any((x) => x.toLowerCase() == p.toLowerCase())) {
+        cur.add(p);
+      }
+    }
+    _whitelistCtl.clear();
+    await widget.phone.setAutoDndPreferences(micWhitelist: cur);
+  }
+
+  Future<void> _removeWhitelistEntry(String item) async {
+    final cur = [
+      for (final x in widget.phone.settings.autoDndMicWhitelist)
+        if (x != item) x,
+    ];
+    await widget.phone.setAutoDndPreferences(micWhitelist: cur);
+  }
+
+  Widget _presenceDropdown(
+    DrinColors c, {
+    required String value,
+    required ValueChanged<String> onChanged,
+  }) {
+    final opts = [
+      for (final st in presenceStatuses)
+        if (st != 'available') st,
+    ];
+    final safeVal = opts.contains(value) ? value : 'do_not_disturb';
+    return DropdownButton<String>(
+      value: safeVal,
+      underline: const SizedBox.shrink(),
+      borderRadius: BorderRadius.circular(DrinRadius.panel),
+      items: [
+        for (final st in opts)
+          if (presenceOf(c, st) case final pr?)
+            DropdownMenuItem<String>(
+              value: st,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(pr.$1, size: 16, color: pr.$2),
+                  const SizedBox(width: DrinSpace.s2),
+                  Text(pr.$3, style: DrinText.body.copyWith(color: c.ink)),
+                ],
+              ),
+            ),
+      ],
+      onChanged: (v) {
+        if (v != null) onChanged(v);
+      },
+    );
   }
 
   Future<void> _saveCrm({bool? autoOpen}) async {
@@ -1882,26 +1944,150 @@ class _FeaturesTabState extends State<_FeaturesTab> {
             onChanged: (v) => _saveCrm(autoOpen: v),
           ),
           const Divider(height: DrinSpace.s5),
-          if (Platform.isWindows)
+          if (Platform.isWindows) ...[
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
               secondary: Icon(Icons.mic_off_outlined, color: c.muted),
               title: Text(tr('Auto-DND durante altre call (Teams, Meet, Zoom…)')),
               subtitle: Text(
                 tr(
-                  'Passa automaticamente in «Non disturbare» sul PBX quando un’altra app usa il microfono e ripristina lo stato alla fine.',
+                  'Attiva automaticamente lo stato scelto sul PBX quando un’altra app usa il microfono e lo ripristina alla fine.',
                 ),
               ),
               value: p.settings.autoDndOnExternalMic,
               onChanged: (v) => p.setAutoDndPreferences(onExternalMic: v),
             ),
+            if (p.settings.autoDndOnExternalMic)
+              Padding(
+                padding: const EdgeInsets.only(
+                  left: DrinSpace.s5,
+                  bottom: DrinSpace.s3,
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Wrap(
+                      spacing: DrinSpace.s3,
+                      runSpacing: DrinSpace.s2,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Text(
+                          tr('Stato PBX da impostare'),
+                          style: DrinText.detail.copyWith(color: c.muted),
+                        ),
+                        _presenceDropdown(
+                          c,
+                          value: p.settings.autoDndMicPresence,
+                          onChanged: (v) =>
+                              p.setAutoDndPreferences(micPresence: v),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: DrinSpace.s2),
+                    Wrap(
+                      spacing: DrinSpace.s2,
+                      runSpacing: DrinSpace.s1,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Text(
+                          tr('Sensibilità microfono'),
+                          style: DrinText.detail.copyWith(color: c.muted),
+                        ),
+                        for (final (sec, label) in [
+                          (0, tr('Immediata (0 s)')),
+                          (4, tr('Normale (4 s)')),
+                          (10, tr('Prudente (10 s)')),
+                          (20, tr('Molto prudente (20 s)')),
+                        ])
+                          ChoiceChip(
+                            label: Text(label),
+                            selected: p.settings.autoDndMicHoldSeconds == sec,
+                            onSelected: (_) => p.setAutoDndPreferences(
+                              micHoldSeconds: sec,
+                            ),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: DrinSpace.s2),
+                    Text(
+                      tr('App escluse dal rilevamento (whitelist)'),
+                      style: DrinText.detail.copyWith(color: c.muted),
+                    ),
+                    const SizedBox(height: DrinSpace.s1),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: _whitelistCtl,
+                            decoration: InputDecoration(
+                              hintText: tr(
+                                'Es. obs64.exe, NVIDIA Broadcast, Discord',
+                              ),
+                            ),
+                            onSubmitted: _addWhitelistEntries,
+                          ),
+                        ),
+                        const SizedBox(width: DrinSpace.s2),
+                        OutlinedButton(
+                          onPressed: () =>
+                              _addWhitelistEntries(_whitelistCtl.text),
+                          child: Text(tr('Escludi')),
+                        ),
+                      ],
+                    ),
+                    if (p.settings.autoDndMicWhitelist.isNotEmpty) ...[
+                      const SizedBox(height: DrinSpace.s2),
+                      Wrap(
+                        spacing: DrinSpace.s2,
+                        runSpacing: DrinSpace.s1,
+                        children: [
+                          for (final app in p.settings.autoDndMicWhitelist)
+                            InputChip(
+                              label: Text(app),
+                              onDeleted: () => _removeWhitelistEntry(app),
+                            ),
+                        ],
+                      ),
+                    ],
+                    () {
+                      final active = p.activeExternalMicApps();
+                      if (active.isEmpty) return const SizedBox.shrink();
+                      return Padding(
+                        padding: const EdgeInsets.only(top: DrinSpace.s2),
+                        child: Wrap(
+                          spacing: DrinSpace.s2,
+                          runSpacing: DrinSpace.s1,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            Text(
+                              tr('In uso ora:'),
+                              style: DrinText.detail.copyWith(color: c.muted),
+                            ),
+                            for (final app in active)
+                              ActionChip(
+                                avatar: Icon(
+                                  Icons.add_circle_outline_rounded,
+                                  size: 14,
+                                  color: c.primary,
+                                ),
+                                label: Text('$app (${tr('Escludi')})'),
+                                onPressed: () => _addWhitelistEntries(app),
+                              ),
+                          ],
+                        ),
+                      );
+                    }(),
+                  ],
+                ),
+              ),
+          ],
           SwitchListTile(
             contentPadding: EdgeInsets.zero,
             secondary: Icon(Icons.bedtime_outlined, color: c.muted),
             title: Text(tr('Auto-DND per fascia oraria')),
             subtitle: Text(
               tr(
-                'Attiva automaticamente «Non disturbare» fuori orario o in pausa e ripristina allo scadere.',
+                'Attiva automaticamente lo stato scelto sul PBX fuori orario o in pausa e ripristina allo scadere.',
               ),
             ),
             value: p.settings.autoDndScheduleEnabled,
@@ -1909,9 +2095,13 @@ class _FeaturesTabState extends State<_FeaturesTab> {
           ),
           if (p.settings.autoDndScheduleEnabled)
             Padding(
-              padding: const EdgeInsets.only(bottom: DrinSpace.s2),
+              padding: const EdgeInsets.only(
+                left: DrinSpace.s5,
+                bottom: DrinSpace.s2,
+              ),
               child: Wrap(
                 spacing: DrinSpace.s3,
+                runSpacing: DrinSpace.s2,
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
                   Text(tr('Dalle'), style: DrinText.body.copyWith(color: c.muted)),
@@ -1923,6 +2113,16 @@ class _FeaturesTabState extends State<_FeaturesTab> {
                   OutlinedButton(
                     onPressed: () => _pickMinute(isFrom: false),
                     child: Text(_fmtMin(p.settings.autoDndToMinute)),
+                  ),
+                  Text(
+                    tr('Stato PBX'),
+                    style: DrinText.detail.copyWith(color: c.muted),
+                  ),
+                  _presenceDropdown(
+                    c,
+                    value: p.settings.autoDndSchedulePresence,
+                    onChanged: (v) =>
+                        p.setAutoDndPreferences(schedulePresence: v),
                   ),
                 ],
               ),

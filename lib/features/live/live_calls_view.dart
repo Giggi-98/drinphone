@@ -41,6 +41,9 @@ class _LiveCallsViewState extends State<LiveCallsView> {
   late final Timer _tick;
   String? _attendedChannel;
   String? _attendedTargetLabel;
+  String? _focusedExt;
+
+  String? get _effectiveFocus => _focusedExt ?? widget.focus;
 
   PhoneController get p => widget.phone;
 
@@ -336,6 +339,7 @@ class _LiveCallsViewState extends State<LiveCallsView> {
     }
     final calls = conn.visibleCalls;
     final hasTargets = _hasOperatorTargets(conn);
+    final showEvents = p.viewFlag('live.events');
     return Padding(
       padding: const EdgeInsets.all(DrinSpace.s4),
       child: Row(
@@ -346,10 +350,13 @@ class _LiveCallsViewState extends State<LiveCallsView> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 _header(c, conn),
+                _telemetryBar(c, conn, calls),
+                if (conn.activeConferences.isNotEmpty)
+                  _conferencesStrip(c, conn),
                 if (!conn.eventsConnected) _eventsBanner(c, conn),
                 if (_attendedChannel != null) _attendedBanner(c, conn),
                 const SizedBox(height: DrinSpace.s3),
-                if (calls.isEmpty && !hasTargets)
+                if (calls.isEmpty && !hasTargets && !showEvents)
                   Expanded(
                     child: Center(
                       child: Column(
@@ -377,12 +384,13 @@ class _LiveCallsViewState extends State<LiveCallsView> {
                       ),
                     ),
                   )
-                else ...[
+                else if (calls.isNotEmpty || !showEvents) ...[
                   Expanded(
+                    flex: showEvents ? 3 : 1,
                     child: _CallsTable(
                       phone: p,
                       conn: conn,
-                      focus: widget.focus,
+                      focus: _effectiveFocus,
                       deptOf: p.viewFlag('live.byDept') && conn.orgs.isNotEmpty
                           ? conn.deptOfCall
                           : null,
@@ -402,12 +410,13 @@ class _LiveCallsViewState extends State<LiveCallsView> {
                       onMonitor: (call, mode) => _doMonitor(conn, call, mode),
                     ),
                   ),
-                  const SizedBox(height: DrinSpace.s3),
+                  const SizedBox(height: DrinSpace.s2),
                   Expanded(
+                    flex: showEvents ? 3 : 1,
                     child: _CallsTable(
                       phone: p,
                       conn: conn,
-                      focus: widget.focus,
+                      focus: _effectiveFocus,
                       deptOf: p.viewFlag('live.byDept') && conn.orgs.isNotEmpty
                           ? conn.deptOfCall
                           : null,
@@ -425,6 +434,20 @@ class _LiveCallsViewState extends State<LiveCallsView> {
                       onRecord: (call) => _doRecord(conn, call),
                       onPark: (call) => _openParkPicker(conn, call),
                       onMonitor: (call, mode) => _doMonitor(conn, call, mode),
+                    ),
+                  ),
+                ],
+                if (showEvents) ...[
+                  if (calls.isNotEmpty || !showEvents)
+                    const SizedBox(height: DrinSpace.s2),
+                  Expanded(
+                    flex: calls.isEmpty ? 1 : 2,
+                    child: _LiveEventsPanel(
+                      conn: conn,
+                      onClear: conn.clearLiveEvents,
+                      onSelectExtension: (ext) => setState(
+                        () => _focusedExt = _focusedExt == ext ? null : ext,
+                      ),
                     ),
                   ),
                 ],
@@ -588,12 +611,76 @@ class _LiveCallsViewState extends State<LiveCallsView> {
             tooltip: p.viewFlag('live.byDept')
                 ? tr('Tutte insieme')
                 : tr('Raggruppa per reparto'),
+            style: DrinButtons.iconStyle(context, size: DrinButtonSize.sm),
             isSelected: p.viewFlag('live.byDept'),
             onPressed: () =>
                 p.setViewFlag('live.byDept', !p.viewFlag('live.byDept')),
             icon: Icon(Icons.groups_outlined, color: c.muted),
             selectedIcon: Icon(Icons.groups_rounded, color: c.primary),
           ),
+        const SizedBox(width: DrinSpace.s1),
+        () {
+          final open = p.viewFlag('live.events');
+          final alerts = conn.liveAlertCount;
+          final total = conn.liveEvents.length;
+          final accent = alerts > 0 ? c.busy : c.primary;
+          return Tooltip(
+            message: tr('Cronaca eventi in tempo reale del PBX'),
+            child: InkWell(
+              borderRadius: BorderRadius.circular(DrinRadius.pill),
+              onTap: () => p.setViewFlag('live.events', !open),
+              child: Container(
+                height: 32,
+                padding: const EdgeInsets.symmetric(horizontal: DrinSpace.s3),
+                decoration: BoxDecoration(
+                  color: open
+                      ? accent.withValues(alpha: 0.14)
+                      : c.raised,
+                  borderRadius: BorderRadius.circular(DrinRadius.pill),
+                  border: Border.all(color: open ? accent : c.line),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      Icons.timeline_rounded,
+                      size: 16,
+                      color: open || alerts > 0 ? accent : c.muted,
+                    ),
+                    const SizedBox(width: 6),
+                    Text(
+                      tr('Eventi PBX'),
+                      style: DrinText.label.copyWith(
+                        color: open ? accent : c.ink,
+                      ),
+                    ),
+                    if (total > 0) ...[
+                      const SizedBox(width: 6),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 1,
+                        ),
+                        decoration: BoxDecoration(
+                          color: (alerts > 0 ? c.busy : c.panel),
+                          borderRadius: BorderRadius.circular(DrinRadius.pill),
+                        ),
+                        child: Text(
+                          '$total',
+                          style: DrinText.number.copyWith(
+                            fontSize: 11,
+                            color: alerts > 0 ? c.onBusy : c.ink,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          );
+        }(),
+        const SizedBox(width: DrinSpace.s2),
         Tooltip(
           message: conn.eventsStatus,
           child: Icon(
@@ -617,6 +704,138 @@ class _LiveCallsViewState extends State<LiveCallsView> {
       ],
     );
   }
+
+  Widget _telemetryBar(
+    DrinColors c,
+    PbxConnection conn,
+    List<LiveCall> calls,
+  ) {
+    final talking = calls.where((x) => x.talking).length;
+    final ringing = calls.where((x) => x.ringing).length;
+    final hold = calls.where((x) => x.onHold).length;
+    final confs = conn.activeConferences.length;
+    final snapAt = conn.lastCallsSnapshotAt;
+    final snapAgo = snapAt == null
+        ? null
+        : DateTime.now().difference(snapAt).inSeconds;
+    Widget pill(IconData icon, Color color, String text) => Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(DrinRadius.pill),
+        border: Border.all(color: color.withValues(alpha: 0.35)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 13, color: color),
+          const SizedBox(width: 5),
+          Text(
+            text,
+            style: DrinText.label.copyWith(color: c.ink),
+          ),
+        ],
+      ),
+    );
+    return Padding(
+      padding: const EdgeInsets.only(top: DrinSpace.s2),
+      child: Wrap(
+        spacing: DrinSpace.s2,
+        runSpacing: DrinSpace.s1,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          pill(
+            Icons.graphic_eq_rounded,
+            talking > 0 ? c.busy : c.muted,
+            tr('In conversazione: {n}', {'n': talking}),
+          ),
+          if (ringing > 0)
+            pill(
+              Icons.notifications_active_rounded,
+              c.squilloLine,
+              tr('Squillano: {n}', {'n': ringing}),
+            ),
+          if (hold > 0)
+            pill(
+              Icons.pause_rounded,
+              c.away,
+              tr('In attesa: {n}', {'n': hold}),
+            ),
+          if (confs > 0)
+            pill(
+              Icons.groups_rounded,
+              c.primary,
+              tr('Conferenze: {n}', {'n': confs}),
+            ),
+          if (_focusedExt != null)
+            ActionChip(
+              avatar: Icon(Icons.filter_alt_rounded, size: 14, color: c.primary),
+              label: Text(
+                tr('Filtro interno {n}', {'n': _focusedExt!}),
+                style: DrinText.label,
+              ),
+              onPressed: () => setState(() => _focusedExt = null),
+            ),
+          Text(
+            snapAgo == null
+                ? (conn.eventsConnected
+                      ? tr('WebSocket connesso')
+                      : tr('In attesa di eventi'))
+                : tr('Aggiornato {s} s fa', {'s': snapAgo}),
+            style: DrinText.detail.copyWith(color: c.muted),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _conferencesStrip(DrinColors c, PbxConnection conn) => Container(
+    margin: const EdgeInsets.only(top: DrinSpace.s2),
+    padding: const EdgeInsets.symmetric(
+      horizontal: DrinSpace.s3,
+      vertical: DrinSpace.s2,
+    ),
+    decoration: BoxDecoration(
+      color: c.raised,
+      borderRadius: BorderRadius.circular(DrinRadius.row),
+      border: Border.all(color: c.line),
+    ),
+    child: Wrap(
+      spacing: DrinSpace.s3,
+      runSpacing: DrinSpace.s1,
+      children: [
+        for (final conf in conn.activeConferences)
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.groups_rounded, size: 16, color: c.primary),
+              const SizedBox(width: 6),
+              Text(
+                '${tr('Conferenza')} ${conf.name.isNotEmpty ? conf.name : conf.number}'
+                '${conf.name.isNotEmpty && conf.number.isNotEmpty ? ' [${conf.number}]' : ''}: ',
+                style: DrinText.label.copyWith(color: c.ink),
+              ),
+              Text(
+                conf.members.isEmpty
+                    ? tr('{n} partecipanti', {'n': conf.members.length})
+                    : conf.members
+                          .map((m) {
+                            final name = p.nameFor(m.number);
+                            final label = name.isNotEmpty
+                                ? '$name [${m.number}]'
+                                : m.number;
+                            return m.status == 'HOLD'
+                                ? '$label (${tr('In attesa')})'
+                                : label;
+                          })
+                          .join(', '),
+                style: DrinText.detail.copyWith(color: c.muted),
+              ),
+            ],
+          ),
+      ],
+    ),
+  );
 
   Widget _attendedBanner(DrinColors c, PbxConnection conn) => Container(
     margin: const EdgeInsets.only(top: DrinSpace.s3),
@@ -1006,20 +1225,23 @@ class _CallsTableState extends State<_CallsTable> {
           Expanded(
             child: rows.isEmpty
                 ? Center(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(
-                          Icons.inbox_outlined,
-                          size: 32,
-                          color: c.line,
-                        ),
-                        const SizedBox(height: DrinSpace.s1),
-                        Text(
-                          tr('Nessuna chiamata in corso'),
-                          style: DrinText.detail.copyWith(color: c.muted),
-                        ),
-                      ],
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.inbox_outlined,
+                            size: 32,
+                            color: c.line,
+                          ),
+                          const SizedBox(height: DrinSpace.s1),
+                          Text(
+                            tr('Nessuna chiamata in corso'),
+                            style: DrinText.detail.copyWith(color: c.muted),
+                          ),
+                        ],
+                      ),
                     ),
                   )
                 : ListView.separated(
@@ -1056,9 +1278,33 @@ class _CallsTableState extends State<_CallsTable> {
                             ? LiveState.hold
                             : LiveState.talking,
                       );
+                      final rawPath = x.path;
+                      final resolvedPath = rawPath.isNotEmpty
+                          ? rawPath
+                          : (x.isConference && x.conferenceNumber.isNotEmpty
+                                ? '${tr('Conferenza')} [${x.conferenceNumber}]'
+                                : x.isConference
+                                ? tr('Conferenza')
+                                : '');
+                      final dirLabel = switch (x.directionKind) {
+                        'outbound' => tr('Esterna'),
+                        'inbound' => tr('Entrante'),
+                        _ => tr('Interna'),
+                      };
+                      final ringBranches = x.members
+                          .where(
+                            (m) =>
+                                m.kind == 'extension' && m.status == 'RING',
+                          )
+                          .map((m) => m.number)
+                          .toSet()
+                          .length;
                       final details = [
+                        dirLabel,
                         if (x.trunk.isNotEmpty) x.trunk,
-                        if (x.path.isNotEmpty) x.path,
+                        if (resolvedPath.isNotEmpty) resolvedPath,
+                        if (ringBranches > 1)
+                          tr('{n} interni', {'n': ringBranches}),
                       ].join(' · ');
                       final hl =
                           widget.focus != null &&
@@ -1067,10 +1313,12 @@ class _CallsTableState extends State<_CallsTable> {
                                 m.kind == 'extension' &&
                                 m.number == widget.focus,
                           );
-                      final callerText = _who(x.caller);
+                      final callerText = x.caller.isEmpty && x.isConference
+                          ? tr('Conferenza')
+                          : _who(x.caller);
                       final calleeText = _who(x.callee);
                       final elapsedText = _elapsed(x);
-                      final detailsText = details.isEmpty ? '—' : details;
+                      final detailsText = details;
 
                       final rowContent = GestureDetector(
                         behavior: HitTestBehavior.opaque,
@@ -2102,6 +2350,232 @@ class _BlfRow extends StatelessWidget {
           ),
         );
       },
+    );
+  }
+}
+
+/// Cronaca in tempo reale degli eventi ricevuti dal PBX (WebSocket 30007–30039).
+class _LiveEventsPanel extends StatefulWidget {
+  const _LiveEventsPanel({
+    required this.conn,
+    required this.onClear,
+    required this.onSelectExtension,
+  });
+
+  final PbxConnection conn;
+  final VoidCallback onClear;
+  final ValueChanged<String> onSelectExtension;
+
+  @override
+  State<_LiveEventsPanel> createState() => _LiveEventsPanelState();
+}
+
+class _LiveEventsPanelState extends State<_LiveEventsPanel> {
+  String _filter = 'all'; // all | call | alert | queue | presence
+
+  static String _hhmmss(DateTime dt) {
+    String two(int n) => n.toString().padLeft(2, '0');
+    return '${two(dt.hour)}:${two(dt.minute)}:${two(dt.second)}';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.drin;
+    final all = widget.conn.liveEvents;
+    final list = [
+      for (final ev in all)
+        if (_filter == 'all' ||
+            (_filter == 'call' &&
+                (ev.category == LiveEventCategory.call ||
+                    ev.category == LiveEventCategory.routing)) ||
+            (_filter == 'alert' && ev.severity != LiveEventSeverity.info) ||
+            (_filter == 'queue' && ev.category == LiveEventCategory.queue) ||
+            (_filter == 'presence' &&
+                (ev.category == LiveEventCategory.presence ||
+                    ev.category == LiveEventCategory.system)))
+          ev,
+    ];
+
+    Widget chip(String key, String label) {
+      final sel = _filter == key;
+      return InkWell(
+        borderRadius: BorderRadius.circular(DrinRadius.pill),
+        onTap: () => setState(() => _filter = key),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+          decoration: BoxDecoration(
+            color: sel ? c.primary.withValues(alpha: 0.14) : c.panel,
+            borderRadius: BorderRadius.circular(DrinRadius.pill),
+            border: Border.all(color: sel ? c.primary : c.line),
+          ),
+          child: Text(
+            label,
+            style: DrinText.label.copyWith(color: sel ? c.primary : c.ink),
+          ),
+        ),
+      );
+    }
+
+    return Container(
+      decoration: BoxDecoration(
+        color: c.surface,
+        borderRadius: BorderRadius.circular(DrinRadius.panel),
+        border: Border.all(color: c.line),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+              DrinSpace.s3,
+              DrinSpace.s2,
+              DrinSpace.s2,
+              DrinSpace.s2,
+            ),
+            child: Row(
+              children: [
+                Icon(Icons.timeline_rounded, size: 16, color: c.primary),
+                const SizedBox(width: DrinSpace.s2),
+                Text(
+                  tr('Eventi PBX'),
+                  style: DrinText.heading.copyWith(color: c.ink),
+                ),
+                const SizedBox(width: DrinSpace.s3),
+                Expanded(
+                  child: SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      children: [
+                        chip('all', tr('Tutti')),
+                        const SizedBox(width: 6),
+                        chip('call', tr('Chiamate')),
+                        const SizedBox(width: 6),
+                        chip(
+                          'alert',
+                          widget.conn.liveAlertCount > 0
+                              ? '${tr('Avvisi')} (${widget.conn.liveAlertCount})'
+                              : tr('Avvisi'),
+                        ),
+                        const SizedBox(width: 6),
+                        chip('queue', tr('Code')),
+                        const SizedBox(width: 6),
+                        chip('presence', tr('Stati e sistema')),
+                      ],
+                    ),
+                  ),
+                ),
+                if (all.isNotEmpty)
+                  IconButton(
+                    tooltip: tr('Svuota cronaca'),
+                    style: DrinButtons.iconStyle(
+                      context,
+                      size: DrinButtonSize.sm,
+                      shrinkWrap: true,
+                    ),
+                    onPressed: widget.onClear,
+                    icon: Icon(
+                      Icons.delete_sweep_outlined,
+                      size: DrinButtons.iconOf(DrinButtonSize.sm),
+                      color: c.muted,
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          Divider(color: c.line, height: 1),
+          Expanded(
+            child: list.isEmpty
+                ? Center(
+                    child: Text(
+                      tr('Nessun evento ricevuto finora in questa sessione.'),
+                      style: DrinText.detail.copyWith(color: c.muted),
+                    ),
+                  )
+                : ListView.separated(
+                    padding: const EdgeInsets.symmetric(vertical: DrinSpace.s1),
+                    itemCount: list.length,
+                    separatorBuilder: (_, _) =>
+                        Divider(color: c.line, height: 1),
+                    itemBuilder: (_, i) {
+                      final ev = list[i];
+                      final color = switch (ev.severity) {
+                        LiveEventSeverity.error => c.busy,
+                        LiveEventSeverity.warning => c.squilloLine,
+                        LiveEventSeverity.info => switch (ev.category) {
+                          LiveEventCategory.call => c.free,
+                          LiveEventCategory.routing => c.primary,
+                          LiveEventCategory.queue => c.brand,
+                          LiveEventCategory.presence => c.away,
+                          LiveEventCategory.system => c.muted,
+                        },
+                      };
+                      final ext = ev.extensions.firstOrNull;
+                      return InkWell(
+                        onTap: ext != null && ext.isNotEmpty
+                            ? () => widget.onSelectExtension(ext)
+                            : null,
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: DrinSpace.s3,
+                            vertical: 6,
+                          ),
+                          child: Row(
+                            children: [
+                              Container(
+                                width: 8,
+                                height: 8,
+                                decoration: BoxDecoration(
+                                  color: color,
+                                  shape: BoxShape.circle,
+                                ),
+                              ),
+                              const SizedBox(width: DrinSpace.s2),
+                              Text(
+                                _hhmmss(ev.at),
+                                style: DrinText.number.copyWith(
+                                  fontSize: 12,
+                                  color: c.muted,
+                                ),
+                              ),
+                              const SizedBox(width: DrinSpace.s2),
+                              Expanded(
+                                child: Text.rich(
+                                  TextSpan(
+                                    text: ev.summary,
+                                    style: DrinText.body.copyWith(
+                                      fontSize: 13,
+                                      color: c.ink,
+                                    ),
+                                    children: [
+                                      if (ev.detail.isNotEmpty)
+                                        TextSpan(
+                                          text: ' · ${ev.detail}',
+                                          style: DrinText.detail.copyWith(
+                                            color: c.muted,
+                                          ),
+                                        ),
+                                    ],
+                                  ),
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                              const SizedBox(width: DrinSpace.s2),
+                              Text(
+                                '#${ev.topic}',
+                                style: DrinText.number.copyWith(
+                                  fontSize: 11,
+                                  color: c.muted,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+          ),
+        ],
+      ),
     );
   }
 }

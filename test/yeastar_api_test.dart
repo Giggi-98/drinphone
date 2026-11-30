@@ -34,6 +34,8 @@ class FakePbx {
 
   /// Risposte di call/query per tipo; null = errore (PBX senza la funzione).
   Map<String, List<Map<String, Object>>>? calls;
+  List<Map<String, Object>> conferences = const [];
+  bool rejectExtendedTopics = false;
 
   /// extension/list in errore (token valido ma elenco negato).
   bool failExtensionList = false;
@@ -59,7 +61,11 @@ class FakePbx {
         ws.listen((m) {
           eventMessages.add('$m');
           if ('$m'.contains('topic_list')) {
-            ws.add(jsonEncode({'errcode': 0, 'errmsg': 'SUCCESS'}));
+            if (rejectExtendedTopics && '$m'.contains('30015')) {
+              ws.add(jsonEncode({'errcode': 40002, 'errmsg': 'UNSUPPORTED'}));
+            } else {
+              ws.add(jsonEncode({'errcode': 0, 'errmsg': 'SUCCESS'}));
+            }
           }
         });
         return;
@@ -165,6 +171,12 @@ class FakePbx {
             'errcode': 0,
             'errmsg': 'SUCCESS',
             'data': calls![req.uri.queryParameters['type']] ?? const [],
+          };
+        case '/openapi/v1.0/conference/query_in_session':
+          reply = {
+            'errcode': 0,
+            'errmsg': 'SUCCESS',
+            'data': conferences,
           };
         case '/openapi/v1.0/extension/get':
           final id = int.parse(req.uri.queryParameters['id'] ?? '15');
@@ -765,14 +777,10 @@ void main() {
     for (var i = 0; i < 50 && pbx.eventMessages.isEmpty; i++) {
       await Future<void>.delayed(const Duration(milliseconds: 20));
     }
-    expect(jsonDecode(pbx.eventMessages.first)['topic_list'], [
-      30007,
-      30008,
-      30009,
-      30011,
-      30022,
-      30039,
-    ]);
+    expect(
+      jsonDecode(pbx.eventMessages.first)['topic_list'],
+      PbxConnection.eventTopics,
+    );
     pbx.events!.add(
       jsonEncode({
         'type': 30039,
@@ -1545,6 +1553,151 @@ void main() {
         'attended_operate': 'complete',
       });
 
+      await phone.shutdown();
+    },
+    skip: !Platform.isWindows,
+  );
+
+  test(
+    'eventi estesi (30007/30012-30015/30025/30029/30035), fallback topic, dedup callee e conferenze attive',
+    () async {
+      final dupCall = LiveCall('DUP', const [
+        LiveMember(
+          kind: 'inbound',
+          channel: 'ch-in',
+          status: 'RING',
+          from: '306',
+          to: '250',
+        ),
+        LiveMember(kind: 'extension', channel: 'e1', status: 'RING', number: '250'),
+        LiveMember(kind: 'extension', channel: 'e2', status: 'RING', number: '250'),
+        LiveMember(kind: 'extension', channel: 'e3', status: 'RING', number: '250'),
+      ]);
+      expect(dupCall.callee, '250');
+
+      pbx.include305InQueue = true;
+      pbx.calls = {
+        'inbound': [
+          {
+            'call_id': 'CONF1',
+            'members': [
+              {
+                'extension': {
+                  'number': '301',
+                  'channel_id': 'ch-301',
+                  'member_status': 'ANSWERED',
+                  'call_path': 'Conference [144230]',
+                },
+              },
+            ],
+          },
+        ],
+      };
+      pbx.conferences = [
+        {
+          'number': '144230',
+          'name': 'Riunione',
+          'call_id': 'CONF1',
+          'members': [
+            {
+              'type': 'ext',
+              'number': '301',
+              'status': 'ANSWERED',
+              'member_channel_id': 'ch-301',
+            },
+          ],
+        },
+      ];
+      final phone = await controllerWith(FakeSipEngine(), {'a': pbx.baseUrl});
+      final conn = phone.connections.single;
+      await phone.setRealtime(conn, true);
+      for (var i = 0; i < 60 && conn.activeConferences.isEmpty; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+      expect(conn.activeConferences.length, 1);
+      expect(conn.activeConferences.single.number, '144230');
+      expect(conn.liveCalls['CONF1']!.isConference, isTrue);
+
+      void sendEv(int type, Map<String, Object> body) {
+        pbx.events!.add(jsonEncode({'type': type, 'msg': jsonEncode(body)}));
+      }
+
+      sendEv(30007, {
+        'extension': '301',
+        'kind': 'Mobile',
+        'status': 'Registered',
+      });
+      sendEv(30013, {
+        'call_id': 'CONF1',
+        'from': '301',
+        'dest': '350',
+      });
+      sendEv(30014, {
+        'call_id': 'FWD1',
+        'extension': '301',
+        'dest': '350',
+      });
+      sendEv(30015, {
+        'call_id': 'FAIL1',
+        'from': '305',
+        'to': '0303581588',
+        'reason': 'User Busy',
+      });
+      sendEv(30025, {
+        'agent_number': '305',
+        'queue_number': '6400',
+      });
+      sendEv(30029, {
+        'agent_number': '305',
+        'queue_number': '6400',
+        'status': 'Available',
+      });
+      sendEv(30035, {
+        'event_name': 'SIP Trunk Latency',
+        'content': 'RTT high',
+      });
+      sendEv(30012, {
+        'call_id': 'CONF1',
+        'status': 'ABANDONED',
+        'call_from': '301',
+        'call_to': '350',
+      });
+
+      for (var i = 0; i < 60 && conn.liveEvents.length < 8; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+
+      expect(conn.extRegistrations['301'], {'Mobile'});
+      expect(conn.pausedQueueIds, isEmpty);
+      expect(conn.liveAlertCount, greaterThanOrEqualTo(3));
+      expect(
+        conn.liveEvents.any(
+          (e) => e.topic == 30015 && e.severity == LiveEventSeverity.error,
+        ),
+        isTrue,
+      );
+      expect(
+        conn.liveEvents.any((e) => e.topic == 30013 && e.detail.contains('301')),
+        isTrue,
+      );
+      expect(conn.liveCalls.containsKey('CONF1'), isFalse);
+
+      // Fallback automatico su coreEventTopics se il PBX rifiuta topic estesi.
+      await phone.setRealtime(conn, false);
+      pbx.rejectExtendedTopics = true;
+      pbx.eventMessages.clear();
+      await phone.setRealtime(conn, true);
+      for (var i = 0;
+          i < 60 &&
+              (pbx.eventMessages.length < 2 ||
+                  conn.eventsStatus != 'Eventi in tempo reale attivi');
+          i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+      expect(pbx.eventMessages.length, 2);
+      expect(conn.eventsStatus, 'Eventi in tempo reale attivi');
+
+      await phone.setRealtime(conn, false);
       await phone.shutdown();
     },
     skip: !Platform.isWindows,

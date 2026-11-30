@@ -873,32 +873,47 @@ class _HomeScreenState extends State<HomeScreen> {
           ],
           if (p.autoDndActive) ...[
             const SizedBox(width: 8),
-            Tooltip(
-              message: tr('Non disturbare automatico attivo'),
-              child: Container(
-                height: 28,
-                padding: const EdgeInsets.symmetric(horizontal: 10),
-                decoration: BoxDecoration(
-                  color: c.busy.withValues(alpha: 0.14),
-                  border: Border.all(color: c.busy),
-                  borderRadius: BorderRadius.circular(999),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(Icons.do_not_disturb_on_rounded, size: 14, color: c.busyText),
-                    const SizedBox(width: 4),
-                    Text(
-                      'Auto-DND',
-                      style: DrinText.detail.copyWith(
-                        color: c.busyText,
-                        fontWeight: FontWeight.w700,
+            () {
+              final target = p.autoDndTargetPresence;
+              final isDnd = target == 'do_not_disturb';
+              final pr = presenceOf(c, target);
+              final badgeColor = isDnd ? c.busy : (pr?.$2 ?? c.busy);
+              final textColor = isDnd ? c.busyText : (pr?.$2 ?? c.busyText);
+              final labelText =
+                  isDnd ? 'Auto-DND' : 'Auto · ${pr?.$3 ?? 'DND'}';
+              return Tooltip(
+                message: p.autoDndAlertMessage.isNotEmpty
+                    ? p.autoDndAlertMessage
+                    : tr('Non disturbare automatico attivo'),
+                child: Container(
+                  height: 28,
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                  decoration: BoxDecoration(
+                    color: badgeColor.withValues(alpha: 0.14),
+                    border: Border.all(color: badgeColor),
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        pr?.$1 ?? Icons.do_not_disturb_on_rounded,
+                        size: 14,
+                        color: textColor,
                       ),
-                    ),
-                  ],
+                      const SizedBox(width: 4),
+                      Text(
+                        labelText,
+                        style: DrinText.detail.copyWith(
+                          color: textColor,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
-              ),
-            ),
+              );
+            }(),
           ],
           // Ricerca e account sempre contro il bordo destro: prima Spacer e
           // Flexible si dividevano lo spazio e, con la ricerca al massimo di

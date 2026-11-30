@@ -347,4 +347,144 @@ void main() {
     },
     skip: !Platform.isWindows,
   );
+
+  testWidgets(
+    'LiveCallsView: telemetria live, dettagli arricchiti, conferenza e cronaca eventi PBX',
+    (tester) async {
+      tester.view.physicalSize = const Size(1400, 900);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      await tester.runAsync(() async {
+        FlutterSecureStorage.setMockInitialValues({});
+        final sep = Platform.pathSeparator;
+        final engine = FakeSipEngine();
+        ApiCredentialStore storeFor(String id) =>
+            ApiCredentialStore('${tmp.path}${sep}api-$id.dpapi');
+        await storeFor('a').save(
+          ApiCredentials(
+            baseUrl: pbx.baseUrl,
+            clientId: 'CLIENT-ID-123',
+            clientSecret: 'CLIENT-SECRET-xyz',
+            ownExtension: '305',
+          ),
+        );
+        final settings = SettingsStore('${tmp.path}${sep}settings_liveev.json');
+        await settings.save(
+          const Settings(
+            accounts: [
+              SipAccount(username: '305', password: 'p', domain: '127.0.0.1'),
+            ],
+            pbx: [PbxConnectionInfo('a', 'PBX')],
+          ),
+        );
+        final phone = PhoneController(
+          engine,
+          settings,
+          engineDataDir: tmp.path,
+          logDir: tmp.path,
+          apiStoreFor: storeFor,
+        );
+        await phone.init();
+        await phone.connectionsStarted;
+
+        final conn = phone.connections.single;
+        conn.liveCalls['C1'] = LiveCall('C1', const [
+          LiveMember(
+            kind: 'outbound',
+            channel: 'ch-out',
+            status: 'ANSWERED',
+            from: '320',
+            to: '3403357504',
+            trunk: 'Trunk1',
+            path: 'Conference [144230]',
+          ),
+        ]);
+        conn.activeConferences = const [
+          PbxActiveConference(
+            number: '144230',
+            name: 'Sala Riunioni',
+            callId: 'C1',
+            members: [
+              PbxConferenceMember(
+                type: 'ext',
+                number: '308',
+                status: 'ANSWERED',
+              ),
+              PbxConferenceMember(
+                type: 'ext',
+                number: '320',
+                status: 'HOLD',
+              ),
+            ],
+          ),
+        ];
+        conn.liveEvents.addAll([
+          PbxLiveEvent(
+            at: DateTime.now(),
+            topic: 30015,
+            category: LiveEventCategory.routing,
+            severity: LiveEventSeverity.error,
+            summary: 'Chiamata fallita: 305 → 0303581588',
+            detail: 'User Busy',
+            extensions: const ['305'],
+          ),
+          PbxLiveEvent(
+            at: DateTime.now(),
+            topic: 30011,
+            category: LiveEventCategory.call,
+            severity: LiveEventSeverity.info,
+            summary: 'In conversazione: 320 → 3403357504',
+            extensions: const ['320'],
+          ),
+        ]);
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildTheme(Brightness.dark),
+            home: Scaffold(
+              body: LiveCallsView(phone: phone, onOpenPreferences: () {}),
+            ),
+          ),
+        );
+        await tester.pump();
+
+        expect(find.text('In conversazione: 1'), findsOneWidget);
+        expect(find.text('Conferenze: 1'), findsOneWidget);
+        expect(
+          find.textContaining('Esterna · Trunk1 · Conference [144230]'),
+          findsOneWidget,
+        );
+        expect(find.textContaining('Sala Riunioni [144230]'), findsOneWidget);
+
+        await tester.tap(find.text('Eventi PBX'));
+        await tester.pump();
+        expect(
+          find.textContaining('Chiamata fallita: 305 → 0303581588'),
+          findsOneWidget,
+        );
+        expect(
+          find.textContaining('In conversazione: 320 → 3403357504'),
+          findsOneWidget,
+        );
+
+        // Filtro "Avvisi (1)" nasconde eventi info e mostra solo errori/warning.
+        await tester.tap(find.text('Avvisi (1)'));
+        await tester.pump();
+        expect(
+          find.textContaining('Chiamata fallita: 305 → 0303581588'),
+          findsOneWidget,
+        );
+        expect(
+          find.textContaining('In conversazione: 320 → 3403357504'),
+          findsNothing,
+        );
+
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+        await phone.shutdown();
+        phone.dispose();
+      });
+    },
+    skip: !Platform.isWindows,
+  );
 }

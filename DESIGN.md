@@ -37,6 +37,9 @@ widget.
 | `busy` | `#DC3E43` | `#FF6B6F` | occupato, errore, termina |
 | `onBusy` | `#FFFFFF` | `#06182A` | icona su `busy` (es. Termina) |
 | `away` | `#7C8B99` | `#7F93A6` | in attesa, non raggiungibile, offline |
+| `presenceAway` | `#D97706` | `#FFA940` | presenza **Assente** (giallo-arancio distinto da `squillo`) |
+| `presenceLunch` | `#0D9488` | `#2DD4BF` | presenza **Pausa pranzo** |
+| `presenceOffWork` | `#5B5FC7` | `#A5A8FF` | presenza **Fuori ufficio** |
 
 Regole:
 - Uno stato = un colore = un significato, ovunque (spia, chip, pulsante).

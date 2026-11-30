@@ -2,10 +2,12 @@ import 'dart:io';
 
 import 'package:drinphone/app/phone_controller.dart';
 import 'package:drinphone/app/theme.dart';
+import 'package:drinphone/app/zoom.dart';
 import 'package:drinphone/core/platform/mic_busy_monitor.dart';
 import 'package:drinphone/core/security/settings_store.dart';
 import 'package:drinphone/core/sip/sip_engine.dart';
 import 'package:drinphone/features/shell/home_screen.dart';
+import 'package:drinphone/features/shell/widgets.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -50,6 +52,7 @@ void main() {
       scheduleEnabled: true,
       fromMinute: 18 * 60,
       toMinute: 9 * 60,
+      micHoldSeconds: 0,
     );
 
     expect(phone.autoDndActive, isTrue);
@@ -218,7 +221,7 @@ void main() {
       await tester.pump();
 
       micBusy = true;
-      await phone.setAutoDndPreferences(onExternalMic: true);
+      await phone.setAutoDndPreferences(onExternalMic: true, micHoldSeconds: 0);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 100));
 
@@ -232,6 +235,127 @@ void main() {
       phone.dispose();
       await dir.delete(recursive: true);
     });
+  });
+
+  test('Whitelist microfono, sensibilità (holdSeconds) e presenza Auto programmabile', () async {
+    expect(
+      matchesMicWhitelist(
+        r'C:\Program Files\obs-studio\bin\64bit\obs64.exe',
+        ['obs64'],
+      ),
+      isTrue,
+    );
+    expect(
+      matchesMicWhitelist('MSTeams_8wekyb3d8bbwe', ['MSTeams.exe']),
+      isTrue,
+    );
+    expect(
+      matchesMicWhitelist('Zoom.exe', ['obs64', 'discord']),
+      isFalse,
+    );
+
+    FlutterSecureStorage.setMockInitialValues({});
+    final dir = await Directory.systemTemp.createTemp('drin_s6_wh_');
+    final store = SettingsStore(
+      '${dir.path}${Platform.pathSeparator}settings.json',
+    );
+    await store.save(
+      const Settings(
+        accounts: [
+          SipAccount(username: '301', password: 'pw', domain: 'pbx.local'),
+        ],
+      ),
+    );
+    final engine = FakeSipEngine();
+    var now = DateTime(2026, 11, 30, 12, 30);
+    var micBusy = true;
+    final phone = PhoneController(
+      engine,
+      store,
+      engineDataDir: dir.path,
+      logDir: dir.path,
+      clock: () => now,
+      externalMicBusyProbe: () => micBusy,
+    );
+    await phone.init();
+
+    // Sensibilità Prudente (10 s): a t=0s e t=6s non scatta ancora.
+    await phone.setAutoDndPreferences(
+      onExternalMic: true,
+      micHoldSeconds: 10,
+      micPresence: 'away',
+      scheduleEnabled: true,
+      fromMinute: 13 * 60,
+      toMinute: 14 * 60,
+      schedulePresence: 'lunch',
+      micWhitelist: ['obs64.exe'],
+    );
+    expect(phone.autoDndActive, isFalse);
+
+    now = now.add(const Duration(seconds: 6));
+    await phone.evaluateAutoDnd();
+    expect(phone.autoDndActive, isFalse);
+
+    // Raggiunti i 10 s continui -> attiva lo stato scelto (`Assente`).
+    now = now.add(const Duration(seconds: 5));
+    await phone.evaluateAutoDnd();
+    expect(phone.autoDndActive, isTrue);
+    expect(phone.autoDndTargetPresence, 'away');
+    expect(
+      phone.autoDndAlertMessage,
+      'Microfono in uso da un’altra app: Assente attivo.',
+    );
+
+    // Microfono libero + entrata in pausa pranzo 13:00 -> imposta `Pausa pranzo`.
+    micBusy = false;
+    now = DateTime(2026, 11, 30, 13, 15);
+    await phone.evaluateAutoDnd();
+    expect(phone.autoDndActive, isTrue);
+    expect(phone.autoDndTargetPresence, 'lunch');
+
+    final reloaded = await store.load();
+    expect(reloaded.autoDndMicHoldSeconds, 10);
+    expect(reloaded.autoDndMicPresence, 'away');
+    expect(reloaded.autoDndSchedulePresence, 'lunch');
+    expect(reloaded.autoDndMicWhitelist, ['obs64.exe']);
+
+    await phone.shutdown();
+    phone.dispose();
+    await dir.delete(recursive: true);
+  });
+
+  testWidgets('DrinScaled ancora il contenuto ai bordi e presenze hanno colori distinti', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1920, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final prevZoom = appZoom.value;
+    appZoom.value = 0.8;
+    addTearDown(() => appZoom.value = prevZoom);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildTheme(Brightness.dark),
+        builder: (_, child) => ZoomKeys(
+          onZoom: (_) {},
+          child: DrinScaled(child: child!),
+        ),
+        home: const Scaffold(body: SizedBox.shrink()),
+      ),
+    );
+    await tester.pump();
+
+    expect(tester.getSize(find.byType(Scaffold)), isNot(Size.zero));
+    expect(tester.getSize(find.byType(ZoomKeys)), const Size(1920, 900));
+    expect(tester.getTopLeft(find.byType(DrinScaled)), Offset.zero);
+    expect(tester.getSize(find.byType(DrinScaled)), const Size(1920, 900));
+
+    final awayDark = presenceOf(DrinColors.dark, 'away')!.$2;
+    final lunchDark = presenceOf(DrinColors.dark, 'lunch')!.$2;
+    final offDark = presenceOf(DrinColors.dark, 'off_work')!.$2;
+    expect({awayDark, lunchDark, offDark, DrinColors.dark.ok, DrinColors.dark.busy}.length, 5);
   });
 }
 

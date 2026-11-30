@@ -174,6 +174,10 @@ class Settings {
     this.autoDndScheduleEnabled = false,
     this.autoDndFromMinute = 18 * 60,
     this.autoDndToMinute = 9 * 60,
+    this.autoDndMicPresence = 'do_not_disturb',
+    this.autoDndSchedulePresence = 'do_not_disturb',
+    this.autoDndMicWhitelist = const [],
+    this.autoDndMicHoldSeconds = 4,
   });
 
   /// Id del profilo nato dalla configurazione senza profili (file storici).
@@ -262,6 +266,10 @@ class Settings {
   final bool autoDndScheduleEnabled;
   final int autoDndFromMinute;
   final int autoDndToMinute;
+  final String autoDndMicPresence;
+  final String autoDndSchedulePresence;
+  final List<String> autoDndMicWhitelist;
+  final int autoDndMicHoldSeconds;
 
   /// Il profilo attivo come [Profile].
   Profile get active => Profile(
@@ -331,6 +339,10 @@ class Settings {
       autoDndScheduleEnabled: autoDndScheduleEnabled,
       autoDndFromMinute: autoDndFromMinute,
       autoDndToMinute: autoDndToMinute,
+      autoDndMicPresence: autoDndMicPresence,
+      autoDndSchedulePresence: autoDndSchedulePresence,
+      autoDndMicWhitelist: autoDndMicWhitelist,
+      autoDndMicHoldSeconds: autoDndMicHoldSeconds,
     );
   }
 
@@ -376,6 +388,10 @@ class Settings {
       autoDndScheduleEnabled: autoDndScheduleEnabled,
       autoDndFromMinute: autoDndFromMinute,
       autoDndToMinute: autoDndToMinute,
+      autoDndMicPresence: autoDndMicPresence,
+      autoDndSchedulePresence: autoDndSchedulePresence,
+      autoDndMicWhitelist: autoDndMicWhitelist,
+      autoDndMicHoldSeconds: autoDndMicHoldSeconds,
     );
   }
 
@@ -413,6 +429,10 @@ class Settings {
     bool? autoDndScheduleEnabled,
     int? autoDndFromMinute,
     int? autoDndToMinute,
+    String? autoDndMicPresence,
+    String? autoDndSchedulePresence,
+    List<String>? autoDndMicWhitelist,
+    int? autoDndMicHoldSeconds,
   }) => Settings(
     profileId: profileId,
     profileName: profileName ?? this.profileName,
@@ -449,6 +469,12 @@ class Settings {
         autoDndScheduleEnabled ?? this.autoDndScheduleEnabled,
     autoDndFromMinute: autoDndFromMinute ?? this.autoDndFromMinute,
     autoDndToMinute: autoDndToMinute ?? this.autoDndToMinute,
+    autoDndMicPresence: autoDndMicPresence ?? this.autoDndMicPresence,
+    autoDndSchedulePresence:
+        autoDndSchedulePresence ?? this.autoDndSchedulePresence,
+    autoDndMicWhitelist: autoDndMicWhitelist ?? this.autoDndMicWhitelist,
+    autoDndMicHoldSeconds:
+        autoDndMicHoldSeconds ?? this.autoDndMicHoldSeconds,
   );
 }
 
@@ -603,6 +629,16 @@ class SettingsStore {
       autoDndScheduleEnabled: j['autoDndScheduleEnabled'] as bool? ?? false,
       autoDndFromMinute: (j['autoDndFromMinute'] as num?)?.toInt() ?? 18 * 60,
       autoDndToMinute: (j['autoDndToMinute'] as num?)?.toInt() ?? 9 * 60,
+      autoDndMicPresence:
+          j['autoDndMicPresence'] as String? ?? 'do_not_disturb',
+      autoDndSchedulePresence:
+          j['autoDndSchedulePresence'] as String? ?? 'do_not_disturb',
+      autoDndMicWhitelist: [
+        for (final x in (j['autoDndMicWhitelist'] as List? ?? const []))
+          if ('$x'.trim().isNotEmpty) '$x'.trim(),
+      ],
+      autoDndMicHoldSeconds:
+          ((j['autoDndMicHoldSeconds'] as num?)?.toInt() ?? 4).clamp(0, 60),
       audio: (
         j['audioCapture'] as String? ?? '',
         j['audioPlayback'] as String? ?? '',
@@ -750,6 +786,10 @@ class SettingsStore {
         'autoDndScheduleEnabled': s.autoDndScheduleEnabled,
         'autoDndFromMinute': s.autoDndFromMinute,
         'autoDndToMinute': s.autoDndToMinute,
+        'autoDndMicPresence': s.autoDndMicPresence,
+        'autoDndSchedulePresence': s.autoDndSchedulePresence,
+        'autoDndMicWhitelist': s.autoDndMicWhitelist,
+        'autoDndMicHoldSeconds': s.autoDndMicHoldSeconds,
         'audioCapture': s.audio.$1,
         'audioPlayback': s.audio.$2,
         'audioRinger': s.audio.$3,

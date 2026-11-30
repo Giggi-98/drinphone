@@ -76,9 +76,10 @@ class LiveMember {
     this.to = '',
     this.trunk = '',
     this.path = '',
+    this.name = '',
   });
 
-  /// `extension`, `internal`, `inbound`, `outbound`.
+  /// `extension`, `internal`, `inbound`, `outbound`, `conference`.
   final String kind;
   final String channel;
 
@@ -89,8 +90,9 @@ class LiveMember {
   final String to;
   final String trunk;
 
-  /// IVR, Queue, Ring Group… se la chiamata ci è passata.
+  /// IVR, Queue, Ring Group, Conference… se la chiamata ci è passata.
   final String path;
+  final String name;
 
   /// Identità nella chiamata: l'interno per numero, le tratte per estremi.
   /// Il `channel_id` può cambiare (risposta, trasferimento): non basta.
@@ -103,14 +105,17 @@ class LiveMember {
       for (final e in m.entries)
         if (e.value is Map<String, dynamic>)
           LiveMember(
-            kind: e.key,
-            channel: '${e.value['channel_id'] ?? ''}',
-            status: '${e.value['member_status'] ?? ''}'.toUpperCase(),
+            kind: e.key == 'ext' ? 'extension' : e.key,
+            channel: '${e.value['channel_id'] ?? e.value['channelid'] ?? ''}',
+            status:
+                '${e.value['member_status'] ?? e.value['memberstatus'] ?? ''}'
+                    .toUpperCase(),
             number: '${e.value['number'] ?? ''}',
             from: '${e.value['from'] ?? ''}',
             to: '${e.value['to'] ?? ''}',
-            trunk: '${e.value['trunk_name'] ?? ''}',
-            path: '${e.value['call_path'] ?? ''}',
+            trunk: '${e.value['trunk_name'] ?? e.value['trunkname'] ?? ''}',
+            path: '${e.value['call_path'] ?? e.value['callpath'] ?? ''}',
+            name: '${e.value['caller_id_name'] ?? e.value['name'] ?? ''}',
           ),
   ];
 }
@@ -446,6 +451,36 @@ class PbxParkedCall {
   final String parkedParty;
   final String channelId;
   final int parkTime;
+}
+
+/// Partecipante di una conferenza attiva (`conference/query_in_session`).
+class PbxConferenceMember {
+  const PbxConferenceMember({
+    required this.type,
+    required this.number,
+    required this.status,
+    this.channelId = '',
+    this.trunk = '',
+  });
+  final String type; // ext | trunk
+  final String number;
+  final String status; // ANSWER | ANSWERED | HOLD
+  final String channelId;
+  final String trunk;
+}
+
+/// Conferenza attualmente in corso sul PBX (`conference/query_in_session`).
+class PbxActiveConference {
+  const PbxActiveConference({
+    required this.number,
+    this.callId = '',
+    this.name = '',
+    this.members = const [],
+  });
+  final String number;
+  final String callId;
+  final String name;
+  final List<PbxConferenceMember> members;
 }
 
 /// Codici funzione e configurazione parcheggio/monitoraggio (`feature_code/get`).
@@ -885,6 +920,40 @@ class YeastarApi {
             channelId: '${p['channel_id'] ?? ''}',
             parkTime: (p['park_time'] as num?)?.toInt() ?? 0,
           ),
+    ];
+  }
+
+  /// Conferenze attualmente in corso sul PBX (`conference/query_in_session`).
+  Future<List<PbxActiveConference>> queryInSessionConferences() async {
+    final j = await _call(
+      'conference/query_in_session',
+      'GET',
+      _uri('conference/query_in_session', const {'number': 'all'}),
+    );
+    final raw = (j['data'] ?? j['conference_list']) as List? ?? const [];
+    return [
+      for (final c in raw.whereType<Map<String, dynamic>>())
+        () {
+          final rawMembers =
+              (c['members'] ?? c['member']) as List? ?? const [];
+          return PbxActiveConference(
+            number: '${c['number'] ?? c['conf_num'] ?? ''}',
+            callId: '${c['call_id'] ?? c['callid'] ?? ''}',
+            name: '${c['name'] ?? c['conf_name'] ?? ''}',
+            members: [
+              for (final m in rawMembers.whereType<Map<String, dynamic>>())
+                PbxConferenceMember(
+                  type: '${m['type'] ?? ''}',
+                  number:
+                      '${m['number'] ?? m['ext_num'] ?? m['caller'] ?? m['callee'] ?? ''}',
+                  status: '${m['status'] ?? ''}'.toUpperCase(),
+                  channelId:
+                      '${m['member_channel_id'] ?? m['channel_id'] ?? ''}',
+                  trunk: '${m['trunk_name'] ?? ''}',
+                ),
+            ],
+          );
+        }(),
     ];
   }
 

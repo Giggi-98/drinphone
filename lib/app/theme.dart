@@ -27,6 +27,9 @@ class DrinColors extends ThemeExtension<DrinColors> {
     required this.onBusy,
     required this.busyText,
     required this.away,
+    required this.presenceAway,
+    required this.presenceLunch,
+    required this.presenceOffWork,
   });
 
   /// Logo, accenti grandi, selezione, focus.
@@ -48,6 +51,9 @@ class DrinColors extends ThemeExtension<DrinColors> {
 
   /// In attesa, non raggiungibile, in corso (neutro).
   final Color away;
+
+  /// Stati presenza distinti: assente (giallo-arancio), pausa pranzo (teal), fuori ufficio (indaco).
+  final Color presenceAway, presenceLunch, presenceOffWork;
 
   // Nomi della prima palette, ancora usati dalle schermate da migrare.
   Color get side => surface;
@@ -83,6 +89,9 @@ class DrinColors extends ThemeExtension<DrinColors> {
     onBusy: Color(0xFFFFFFFF),
     busyText: Color(0xFFB42318),
     away: Color(0xFF7C8B99),
+    presenceAway: Color(0xFFD97706),
+    presenceLunch: Color(0xFF0D9488),
+    presenceOffWork: Color(0xFF5B5FC7),
   );
 
   static const dark = DrinColors(
@@ -106,6 +115,9 @@ class DrinColors extends ThemeExtension<DrinColors> {
     onBusy: Color(0xFF06182A),
     busyText: Color(0xFFFFA9AB),
     away: Color(0xFF7F93A6),
+    presenceAway: Color(0xFFFFA940),
+    presenceLunch: Color(0xFF2DD4BF),
+    presenceOffWork: Color(0xFFA5A8FF),
   );
 
   @override
@@ -136,6 +148,9 @@ class DrinColors extends ThemeExtension<DrinColors> {
       onBusy: c(onBusy, other.onBusy),
       busyText: c(busyText, other.busyText),
       away: c(away, other.away),
+      presenceAway: c(presenceAway, other.presenceAway),
+      presenceLunch: c(presenceLunch, other.presenceLunch),
+      presenceOffWork: c(presenceOffWork, other.presenceOffWork),
     );
   }
 }
@@ -339,23 +354,41 @@ class DrinScaled extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final mq = MediaQuery.of(context);
-    final k = DrinScale.of(mq.size.width);
-    if (k == 1) return child;
-    final size = mq.size / k;
-    return FittedBox(
-      fit: BoxFit.fill,
-      alignment: Alignment.topLeft,
-      child: SizedBox.fromSize(
-        size: size,
-        child: MediaQuery(
-          data: mq.copyWith(
-            size: size,
-            devicePixelRatio: mq.devicePixelRatio * k,
-            padding: mq.padding / k,
-            viewPadding: mq.viewPadding / k,
-            viewInsets: mq.viewInsets / k,
-          ),
-          child: child,
+    final ground = Theme.of(context).scaffoldBackgroundColor;
+    return SizedBox.expand(
+      child: ColoredBox(
+        color: ground,
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final outer = constraints.hasBoundedWidth && constraints.hasBoundedHeight
+                ? constraints.biggest
+                : mq.size;
+            final k = DrinScale.of(outer.width);
+            if (k == 1 || outer.isEmpty) {
+              return SizedBox.fromSize(size: outer, child: child);
+            }
+            final size = Size(outer.width / k, outer.height / k);
+            return SizedBox.fromSize(
+              size: outer,
+              child: FittedBox(
+                fit: BoxFit.fill,
+                alignment: Alignment.topLeft,
+                child: SizedBox.fromSize(
+                  size: size,
+                  child: MediaQuery(
+                    data: mq.copyWith(
+                      size: size,
+                      devicePixelRatio: mq.devicePixelRatio * k,
+                      padding: mq.padding / k,
+                      viewPadding: mq.viewPadding / k,
+                      viewInsets: mq.viewInsets / k,
+                    ),
+                    child: child,
+                  ),
+                ),
+              ),
+            );
+          },
         ),
       ),
     );

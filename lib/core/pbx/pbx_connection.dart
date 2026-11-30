@@ -28,6 +28,35 @@ class ExtensionLive {
   final DateTime since;
 }
 
+/// Categoria di un evento real-time mostrato nella cronaca PBX.
+enum LiveEventCategory { call, routing, queue, presence, system }
+
+/// Livello di attenzione di un evento real-time del PBX.
+enum LiveEventSeverity { info, warning, error }
+
+/// Evento in tempo reale tradotto per la cronaca dell'operatore.
+class PbxLiveEvent {
+  const PbxLiveEvent({
+    required this.at,
+    required this.topic,
+    required this.category,
+    required this.severity,
+    required this.summary,
+    this.detail = '',
+    this.callId = '',
+    this.extensions = const [],
+  });
+
+  final DateTime at;
+  final int topic;
+  final LiveEventCategory category;
+  final LiveEventSeverity severity;
+  final String summary;
+  final String detail;
+  final String callId;
+  final List<String> extensions;
+}
+
 /// Chiamata in corso sul PBX (Live Calls).
 class LiveCall {
   LiveCall(this.id, this.members) : seen = DateTime.now();
@@ -73,7 +102,16 @@ class LiveCall {
 
   /// L'altro capo visto da [ext]: il chiamato se [ext] chiama, altrimenti il
   /// chiamante.
-  String otherOf(String ext) => ext == caller ? callee : caller;
+  String otherOf(String ext) {
+    if (ext == caller) return callee;
+    if (caller.isNotEmpty) return caller;
+    final others = <String>{
+      for (final m in members)
+        if (m.kind == 'extension' && m.number.isNotEmpty && m.number != ext)
+          m.number,
+    };
+    return others.join(', ');
+  }
 
   /// Tipo da `call/query` (`inbound`, `outbound`, `internal`); vuoto finché
   /// la chiamata è nota solo dagli eventi.
@@ -91,6 +129,17 @@ class LiveCall {
     return viaExternal ?? type == 'outbound';
   }
 
+  /// Direzione effettiva (`inbound`, `outbound`, `internal`).
+  String get directionKind {
+    if (outbound) return 'outbound';
+    if (members.any((m) => m.kind == 'inbound') ||
+        type == 'inbound' ||
+        viaExternal == false) {
+      return 'inbound';
+    }
+    return 'internal';
+  }
+
   LiveMember? _of(String kind) =>
       members.where((m) => m.kind == kind).firstOrNull;
 
@@ -104,22 +153,57 @@ class LiveCall {
         '';
   }
 
-  /// Chiamato: interni coinvolti diversi dal chiamante, o il numero esterno.
+  /// Chiamato: interni coinvolti diversi dal chiamante (deduplicati), o numero esterno.
   String get callee {
     final out = _of('outbound');
     if (out != null && out.to.isNotEmpty) return out.to;
-    final exts = [
+    final activeExts = <String>{
       for (final m in members)
-        if (m.kind == 'extension' && m.number != caller) m.number,
-    ];
+        if (m.kind == 'extension' &&
+            m.number.isNotEmpty &&
+            m.number != caller &&
+            (m.status == 'ANSWER' || m.status == 'ANSWERED' || m.status == 'HOLD'))
+          m.number,
+    };
+    if (activeExts.isNotEmpty) return activeExts.join(', ');
+    final exts = <String>{
+      for (final m in members)
+        if (m.kind == 'extension' && m.number.isNotEmpty && m.number != caller)
+          m.number,
+    };
     if (exts.isNotEmpty) return exts.join(', ');
     return (_of('inbound') ?? _of('internal'))?.to ?? '';
   }
 
-  String get trunk =>
-      members.map((m) => m.trunk).where((t) => t.isNotEmpty).firstOrNull ?? '';
-  String get path =>
-      members.map((m) => m.path).where((t) => t.isNotEmpty).firstOrNull ?? '';
+  String get trunk => <String>{
+    for (final m in members)
+      if (m.trunk.isNotEmpty) m.trunk,
+  }.join(', ');
+
+  String get path => <String>{
+    for (final m in members)
+      if (m.path.isNotEmpty) m.path,
+  }.join(' · ');
+
+  bool get isConference => members.any(
+    (m) =>
+        m.kind == 'conference' ||
+        m.path.toLowerCase().contains('conference') ||
+        m.from.toLowerCase().contains('conference'),
+  );
+
+  String get conferenceNumber {
+    final direct = members
+        .where((m) => m.kind == 'conference' && m.number.isNotEmpty)
+        .firstOrNull
+        ?.number;
+    if (direct != null && direct.isNotEmpty) return direct;
+    final m = RegExp(
+      r'conference(?:\s*\[|\s+|/)?(\d+)',
+      caseSensitive: false,
+    ).firstMatch(path);
+    return m?.group(1) ?? '';
+  }
 
   /// Canale della parte che resta in linea durante un trasferimento cieco
   /// (`POST /openapi/v1.0/call/transfer`): il capo esterno (`inbound`/`outbound`),
@@ -259,6 +343,23 @@ class PbxConnection {
   /// per `uid` del CDR (ultime 200 chiamate).
   final callTimelines = <String, List<CdrTimelineLeg>>{};
 
+  /// Conferenze attive dal polling `conference/query_in_session` (quando in uso).
+  List<PbxActiveConference> activeConferences = const [];
+
+  /// Registrazioni attive per interno dall'evento 30007 (`Sip`, `Mobile`, `Desktop`, `Web`, `Pad`).
+  final extRegistrations = <String, Set<String>>{};
+
+  /// Cronaca eventi in tempo reale del PBX (ultimi 200, dal più recente).
+  final liveEvents = <PbxLiveEvent>[];
+
+  int get liveAlertCount =>
+      liveEvents.where((e) => e.severity != LiveEventSeverity.info).length;
+
+  void clearLiveEvents() {
+    liveEvents.clear();
+    onUpdate(this, false);
+  }
+
   /// Chiamate da mostrare, dalla più vecchia. Il PBX dà id diversi alla tratta
   /// trunk e a quella dell'interno della stessa conversazione: una riga per
   /// coppia di capi, preferendo quella con il trunk.
@@ -348,11 +449,35 @@ class PbxConnection {
   Timer? _wsRetry;
   Timer? _resyncSoon;
   int _wsFailures = 0;
+  bool _subscribedCoreFallback = false;
 
-  /// Eventi sottoscritti: registrazione (30007), stato chiamata (30008),
-  /// presenza (30009), chiamate in corso (30011), anagrafica interno cambiata
-  /// (30022), timeline di fine chiamata (30039).
-  static const eventTopics = [30007, 30008, 30009, 30011, 30022, 30039];
+  /// Eventi base compatibili con tutte le versioni firmware P-Series.
+  static const coreEventTopics = [30007, 30008, 30009, 30011, 30022, 30039];
+
+  /// Eventi estesi sottoscritti: registrazione (30007), stato chiamata (30008),
+  /// presenza (30009), chiamate in corso (30011), fine chiamata (30012),
+  /// trasferimenti (30013), deviazioni (30014), fallimenti (30015), anagrafica
+  /// (30022), conferenza senza host (30024), code/agenti (30025, 30026,
+  /// 30029), eventi di sistema PBX (30034, 30035, 30036) e timeline (30039).
+  static const eventTopics = [
+    30007,
+    30008,
+    30009,
+    30011,
+    30012,
+    30013,
+    30014,
+    30015,
+    30022,
+    30024,
+    30025,
+    30026,
+    30029,
+    30034,
+    30035,
+    30036,
+    30039,
+  ];
 
   /// Tipi di `call/query` (documentati per le tre edition).
   static const _callTypes = ['inbound', 'outbound', 'internal'];
@@ -1114,6 +1239,8 @@ class PbxConnection {
       eventsStatus = '';
       callStatus.clear();
       liveCalls.clear();
+      activeConferences = const [];
+      extRegistrations.clear();
       onUpdate(this, false);
     }
   }
@@ -1135,6 +1262,7 @@ class PbxConnection {
         return;
       }
       _ws = ws;
+      _subscribedCoreFallback = false;
       ws.add(jsonEncode({'topic_list': eventTopics}));
       // Senza traffico il PBX chiude dopo 60 s.
       _heartbeat = Timer.periodic(
@@ -1172,8 +1300,11 @@ class PbxConnection {
     _callsTimer?.cancel();
     _callsTimer = null;
     _ws = null;
+    _subscribedCoreFallback = false;
     liveCalls.clear();
     callStatus.clear();
+    activeConferences = const [];
+    extRegistrations.clear();
     lastCallsSnapshotAt = null;
     if (!_stopped && realtime) {
       eventsStatus = tr('Eventi in tempo reale: riconnessione…');
@@ -1243,6 +1374,14 @@ class PbxConnection {
           if (identical(api, _api)) parkedCalls = parked;
         } catch (_) {}
       }
+      if (liveCalls.isNotEmpty || activeConferences.isNotEmpty) {
+        try {
+          final confs = await api.queryInSessionConferences();
+          if (identical(api, _api)) activeConferences = confs;
+        } catch (_) {}
+      } else {
+        activeConferences = const [];
+      }
       lastCallsSnapshotAt = DateTime.now();
       final activeByExt = extensionCalls;
       for (final ext in callStatus.keys.toList()) {
@@ -1265,14 +1404,52 @@ class PbxConnection {
     _callsTimer = Timer(after, _snapshotCalls);
   }
 
+  String _extDisplay(String num) {
+    final trimmed = num.trim();
+    if (trimmed.isEmpty) return '';
+    final ext = directory.where((e) => e.number == trimmed).firstOrNull;
+    if (ext != null && ext.name.isNotEmpty && ext.name != ext.number) {
+      return '${ext.name} ($trimmed)';
+    }
+    return trimmed;
+  }
+
+  String _pairLabel(String caller, String callee) {
+    final a = _extDisplay(caller);
+    final b = _extDisplay(callee);
+    if (a.isNotEmpty && b.isNotEmpty) return '$a → $b';
+    return a.isNotEmpty ? a : b;
+  }
+
+  String _presenceLabel(String status) => switch (status.toLowerCase()) {
+    'available' => tr('Disponibile'),
+    'away' => tr('Assente'),
+    'business_trip' => tr('Fuori sede'),
+    'do_not_disturb' => tr('Non disturbare'),
+    'lunch' => tr('Pausa pranzo'),
+    'off_work' => tr('Fuori servizio'),
+    _ => status,
+  };
+
+  void _recordEvent(PbxLiveEvent ev) {
+    liveEvents.insert(0, ev);
+    if (liveEvents.length > 200) {
+      liveEvents.removeRange(200, liveEvents.length);
+    }
+  }
+
   /// Evento 30011: membri per identità; chi è in BYE esce. Una chiamata finisce
   /// quando non resta nessuno o, dopo un BYE, resta al più un capo.
   void _applyCall(Map<String, dynamic> msg) {
-    final id = '${msg['call_id'] ?? ''}';
+    final id = '${msg['call_id'] ?? msg['callid'] ?? ''}';
     if (id.isEmpty) return;
     final incoming = LiveMember.parse(msg['members'] as List? ?? const []);
     final isNew = !liveCalls.containsKey(id);
     final call = liveCalls.putIfAbsent(id, () => LiveCall(id, const []));
+    final prevTalking = call.talking;
+    final prevHold = call.onHold;
+    final prevCaller = call.caller;
+    final prevCallee = call.callee;
     final byKey = {for (final m in call.members) m.key: m};
     var hungUp = false;
     for (final m in incoming) {
@@ -1293,9 +1470,92 @@ class PbxConnection {
         !call.onHold &&
         !call.members.any((m) => m.kind == 'inbound' || m.kind == 'outbound') &&
         call.members.every((m) => m.status == 'RING');
-    if (call.members.isEmpty || (hungUp && parties <= 1) || onlyOrphanRing) {
+    final ended =
+        call.members.isEmpty || (hungUp && parties <= 1) || onlyOrphanRing;
+    if (ended) {
       liveCalls.remove(id);
     }
+
+    final cNum = call.caller.isNotEmpty ? call.caller : prevCaller;
+    final dNum = call.callee.isNotEmpty ? call.callee : prevCallee;
+    final exts = [
+      for (final m in call.members)
+        if (m.kind == 'extension' && m.number.isNotEmpty) m.number,
+    ];
+    final contextDetail = [
+      if (call.trunk.isNotEmpty) call.trunk,
+      if (call.path.isNotEmpty) call.path,
+    ].join(' · ');
+
+    if (ended) {
+      final pair = _pairLabel(cNum, dNum);
+      if (pair.isNotEmpty) {
+        _recordEvent(
+          PbxLiveEvent(
+            at: DateTime.now(),
+            topic: 30011,
+            category: LiveEventCategory.call,
+            severity: LiveEventSeverity.info,
+            summary: tr('Chiamata terminata: {p}', {'p': pair}),
+            detail: contextDetail,
+            callId: id,
+            extensions: exts,
+          ),
+        );
+      }
+    } else if (isNew) {
+      final pair = _pairLabel(cNum, dNum);
+      if (pair.isNotEmpty) {
+        final stateText = call.talking
+            ? tr('In conversazione')
+            : tr('Squilla');
+        _recordEvent(
+          PbxLiveEvent(
+            at: DateTime.now(),
+            topic: 30011,
+            category: LiveEventCategory.call,
+            severity: LiveEventSeverity.info,
+            summary: '$stateText: $pair',
+            detail: contextDetail,
+            callId: id,
+            extensions: exts,
+          ),
+        );
+      }
+    } else if (!prevTalking && call.talking) {
+      final pair = _pairLabel(cNum, dNum);
+      if (pair.isNotEmpty) {
+        _recordEvent(
+          PbxLiveEvent(
+            at: DateTime.now(),
+            topic: 30011,
+            category: LiveEventCategory.call,
+            severity: LiveEventSeverity.info,
+            summary: '${tr('Risposta')}: $pair',
+            detail: contextDetail,
+            callId: id,
+            extensions: exts,
+          ),
+        );
+      }
+    } else if (!prevHold && call.onHold) {
+      final pair = _pairLabel(cNum, dNum);
+      if (pair.isNotEmpty) {
+        _recordEvent(
+          PbxLiveEvent(
+            at: DateTime.now(),
+            topic: 30011,
+            category: LiveEventCategory.call,
+            severity: LiveEventSeverity.info,
+            summary: '${tr('In attesa')}: $pair',
+            detail: contextDetail,
+            callId: id,
+            extensions: exts,
+          ),
+        );
+      }
+    }
+
     // Chiamata nuova: tipo da call/query a breve; se squilla o ha subito un BYE
     // parziale, ricontrolla prima.
     if (isNew && liveCalls.containsKey(id)) {
@@ -1326,6 +1586,11 @@ class PbxConnection {
     // Risposta alla sottoscrizione.
     if (j.containsKey('errcode') && !j.containsKey('type')) {
       final code = j['errcode'];
+      if (code != 0 && !_subscribedCoreFallback) {
+        _subscribedCoreFallback = true;
+        _ws?.add(jsonEncode({'topic_list': coreEventTopics}));
+        return;
+      }
       eventsStatus = code == 0
           ? tr('Eventi in tempo reale attivi')
           : tr('Eventi rifiutati dal PBX (errcode {c})', {'c': code});
@@ -1355,14 +1620,75 @@ class PbxConnection {
         : msg.keys.toList();
     debugPrint('[drinphone] evento pbx $type $shape');
     final ext = '${msg['extension'] ?? msg['number'] ?? ''}';
+    final callId = '${msg['call_id'] ?? msg['callid'] ?? ''}';
     switch (type) {
+      case 30007:
+        final kind = '${msg['kind'] ?? ''}'.trim();
+        final st = '${msg['status'] ?? ''}'.trim();
+        if (ext.isNotEmpty && st.isNotEmpty) {
+          final regs = extRegistrations.putIfAbsent(ext, () => <String>{});
+          final isReg = st.toLowerCase() == 'registered';
+          if (kind.isNotEmpty) {
+            if (isReg) {
+              regs.add(kind);
+            } else {
+              regs.remove(kind);
+            }
+          }
+          _recordEvent(
+            PbxLiveEvent(
+              at: DateTime.now(),
+              topic: 30007,
+              category: LiveEventCategory.presence,
+              severity: isReg ? LiveEventSeverity.info : LiveEventSeverity.warning,
+              summary: isReg
+                  ? tr('{e} registrato ({k})', {
+                      'e': _extDisplay(ext),
+                      'k': kind.isEmpty ? 'SIP' : kind,
+                    })
+                  : tr('{e} scollegato ({k})', {
+                      'e': _extDisplay(ext),
+                      'k': kind.isEmpty ? 'SIP' : kind,
+                    }),
+              extensions: [ext],
+            ),
+          );
+          onUpdate(this, false);
+        }
       case 30008:
         final st = _callState('${msg['status'] ?? ''}');
-        if (ext.isNotEmpty && st != null) callStatus[ext] = st;
+        if (ext.isNotEmpty && st != null) {
+          final prev = callStatus[ext];
+          callStatus[ext] = st;
+          if (prev != st && !extensionCalls.containsKey(ext)) {
+            final stLabel = switch (st) {
+              BlfStatus.ringing => tr('Squilla'),
+              BlfStatus.busy => tr('Occupato'),
+              BlfStatus.idle => tr('Libero'),
+              _ => '',
+            };
+            if (stLabel.isNotEmpty) {
+              _recordEvent(
+                PbxLiveEvent(
+                  at: DateTime.now(),
+                  topic: 30008,
+                  category: LiveEventCategory.call,
+                  severity: LiveEventSeverity.info,
+                  summary: '${_extDisplay(ext)} · $stLabel',
+                  extensions: [ext],
+                ),
+              );
+            }
+          }
+        }
         onUpdate(this, false);
       case 30009:
         final presence = '${msg['presence_status'] ?? msg['status'] ?? ''}';
         if (ext.isNotEmpty && presence.isNotEmpty) {
+          final prev = directory
+              .where((e) => e.number == ext)
+              .firstOrNull
+              ?.presence;
           if (ext == voicemailOf) ownDetail = ownDetail?.withPresence(presence);
           directory = [
             for (final e in directory)
@@ -1377,19 +1703,255 @@ class PbxConnection {
                     )
                   : e,
           ];
+          if (prev != presence) {
+            _recordEvent(
+              PbxLiveEvent(
+                at: DateTime.now(),
+                topic: 30009,
+                category: LiveEventCategory.presence,
+                severity: LiveEventSeverity.info,
+                summary: '${_extDisplay(ext)} → ${_presenceLabel(presence)}',
+                extensions: [ext],
+              ),
+            );
+          }
           onUpdate(this, false);
         }
       case 30011:
         _applyCall(msg);
         onUpdate(this, false);
+      case 30012:
+        if (callId.isNotEmpty && liveCalls.remove(callId) != null) {
+          _scheduleCallsCheck(const Duration(milliseconds: 400));
+        }
+        final st = '${msg['status'] ?? msg['disposition'] ?? ''}'.trim();
+        final reason = '${msg['reason'] ?? ''}'.trim();
+        final from = '${msg['call_from'] ?? msg['from'] ?? ext}';
+        final to = '${msg['call_to'] ?? msg['to'] ?? ''}';
+        final abandoned = st.toUpperCase() == 'ABANDONED' ||
+            st.toUpperCase() == 'NO ANSWER' ||
+            st.toUpperCase() == 'FAILED';
+        final pair = _pairLabel(from, to);
+        _recordEvent(
+          PbxLiveEvent(
+            at: DateTime.now(),
+            topic: 30012,
+            category: LiveEventCategory.call,
+            severity: abandoned
+                ? LiveEventSeverity.warning
+                : LiveEventSeverity.info,
+            summary: pair.isNotEmpty
+                ? tr('Fine chiamata: {p}', {'p': pair})
+                : tr('Fine chiamata'),
+            detail: [if (st.isNotEmpty) st, if (reason.isNotEmpty) reason]
+                .join(' · '),
+            callId: callId,
+            extensions: [if (from.isNotEmpty) from, if (to.isNotEmpty) to],
+          ),
+        );
+        onUpdate(this, false);
+      case 30013:
+        final dest =
+            '${msg['dest'] ?? msg['transfer_to'] ?? msg['to'] ?? msg['number'] ?? ''}'
+                .trim();
+        final from = '${msg['from'] ?? ext}'.trim();
+        _recordEvent(
+          PbxLiveEvent(
+            at: DateTime.now(),
+            topic: 30013,
+            category: LiveEventCategory.routing,
+            severity: LiveEventSeverity.info,
+            summary: dest.isNotEmpty
+                ? tr('Trasferimento → {d}', {'d': _extDisplay(dest)})
+                : tr('Trasferimento eseguito'),
+            detail: from.isNotEmpty ? _extDisplay(from) : '',
+            callId: callId,
+            extensions: [if (from.isNotEmpty) from, if (dest.isNotEmpty) dest],
+          ),
+        );
+        if (liveCalls.isNotEmpty) {
+          _scheduleCallsCheck(const Duration(milliseconds: 500));
+        }
+        onUpdate(this, false);
+      case 30014:
+        final dest =
+            '${msg['dest'] ?? msg['forward_to'] ?? msg['to'] ?? ''}'.trim();
+        final from = '${msg['extension'] ?? msg['from'] ?? ext}'.trim();
+        _recordEvent(
+          PbxLiveEvent(
+            at: DateTime.now(),
+            topic: 30014,
+            category: LiveEventCategory.routing,
+            severity: LiveEventSeverity.info,
+            summary: tr('Inoltro chiamata: {f} → {t}', {
+              'f': from.isEmpty ? '?' : _extDisplay(from),
+              't': dest.isEmpty ? '?' : _extDisplay(dest),
+            }),
+            callId: callId,
+            extensions: [if (from.isNotEmpty) from, if (dest.isNotEmpty) dest],
+          ),
+        );
+        onUpdate(this, false);
+      case 30015:
+        final reason =
+            '${msg['reason'] ?? msg['errmsg'] ?? msg['cause'] ?? ''}'.trim();
+        final from = '${msg['from'] ?? msg['extension'] ?? ext}'.trim();
+        final to = '${msg['to'] ?? msg['dest'] ?? ''}'.trim();
+        final pair = _pairLabel(from, to);
+        _recordEvent(
+          PbxLiveEvent(
+            at: DateTime.now(),
+            topic: 30015,
+            category: LiveEventCategory.routing,
+            severity: LiveEventSeverity.error,
+            summary: pair.isNotEmpty
+                ? tr('Chiamata fallita: {p}', {'p': pair})
+                : tr('Chiamata fallita'),
+            detail: reason,
+            callId: callId,
+            extensions: [if (from.isNotEmpty) from, if (to.isNotEmpty) to],
+          ),
+        );
+        onUpdate(this, false);
       case 30022:
         // Anagrafica cambiata: rilettura a breve (più eventi ravvicinati = una).
         if (ext.isEmpty || ext == voicemailOf) _detailStale = true;
+        _recordEvent(
+          PbxLiveEvent(
+            at: DateTime.now(),
+            topic: 30022,
+            category: LiveEventCategory.system,
+            severity: LiveEventSeverity.info,
+            summary: ext.isNotEmpty
+                ? tr('Anagrafica aggiornata: {e}', {'e': _extDisplay(ext)})
+                : tr('Anagrafica PBX aggiornata'),
+            extensions: [if (ext.isNotEmpty) ext],
+          ),
+        );
         _resyncSoon?.cancel();
         _resyncSoon = Timer(
           const Duration(seconds: 3),
           () => sync(force: true),
         );
+        onUpdate(this, false);
+      case 30024:
+        final confNum =
+            '${msg['conference'] ?? msg['number'] ?? msg['conf_num'] ?? ''}'
+                .trim();
+        _recordEvent(
+          PbxLiveEvent(
+            at: DateTime.now(),
+            topic: 30024,
+            category: LiveEventCategory.call,
+            severity: LiveEventSeverity.warning,
+            summary: confNum.isNotEmpty
+                ? tr('Conferenza {n} senza moderatore', {'n': confNum})
+                : tr('Conferenza senza moderatore'),
+            callId: callId,
+          ),
+        );
+        onUpdate(this, false);
+      case 30025:
+        final agent =
+            '${msg['agent_number'] ?? msg['extension'] ?? ext}'.trim();
+        final qNum = '${msg['queue_number'] ?? msg['queue'] ?? ''}'.trim();
+        final q = queues.where((x) => x.number == qNum).firstOrNull;
+        if (q != null && agent == voicemailOf) pausedQueueIds.add(q.id);
+        _recordEvent(
+          PbxLiveEvent(
+            at: DateTime.now(),
+            topic: 30025,
+            category: LiveEventCategory.queue,
+            severity: LiveEventSeverity.warning,
+            summary: tr('Pausa automatica agente: {a}', {
+              'a': agent.isEmpty ? '?' : _extDisplay(agent),
+            }),
+            detail: q != null
+                ? '${q.number} ${q.name}'
+                : (qNum.isNotEmpty ? qNum : ''),
+            extensions: [if (agent.isNotEmpty) agent],
+          ),
+        );
+        onUpdate(this, false);
+      case 30026:
+        final agent =
+            '${msg['agent_number'] ?? msg['extension'] ?? ext}'.trim();
+        final qNum = '${msg['queue_number'] ?? msg['queue'] ?? ''}'.trim();
+        final q = queues.where((x) => x.number == qNum).firstOrNull;
+        _recordEvent(
+          PbxLiveEvent(
+            at: DateTime.now(),
+            topic: 30026,
+            category: LiveEventCategory.queue,
+            severity: LiveEventSeverity.warning,
+            summary: tr('Squillo scaduto agente: {a}', {
+              'a': agent.isEmpty ? '?' : _extDisplay(agent),
+            }),
+            detail: q != null
+                ? '${q.number} ${q.name}'
+                : (qNum.isNotEmpty ? qNum : ''),
+            extensions: [if (agent.isNotEmpty) agent],
+          ),
+        );
+        onUpdate(this, false);
+      case 30029:
+        final agent =
+            '${msg['agent_number'] ?? msg['extension'] ?? ext}'.trim();
+        final qNum = '${msg['queue_number'] ?? msg['queue'] ?? ''}'.trim();
+        final st = '${msg['status'] ?? ''}'.trim();
+        final reason = '${msg['reason'] ?? ''}'.trim();
+        final q = queues.where((x) => x.number == qNum).firstOrNull;
+        if (q != null && agent == voicemailOf) {
+          final low = st.toLowerCase();
+          if (low.contains('pause')) {
+            pausedQueueIds.add(q.id);
+          } else if (low.contains('available') ||
+              low.contains('unpause') ||
+              low.contains('online')) {
+            pausedQueueIds.remove(q.id);
+          }
+        }
+        _recordEvent(
+          PbxLiveEvent(
+            at: DateTime.now(),
+            topic: 30029,
+            category: LiveEventCategory.queue,
+            severity: st.toLowerCase().contains('pause')
+                ? LiveEventSeverity.warning
+                : LiveEventSeverity.info,
+            summary: tr('Agente coda {a}: {s}', {
+              'a': agent.isEmpty ? '?' : _extDisplay(agent),
+              's': st.isEmpty ? tr('stato aggiornato') : st,
+            }),
+            detail: [
+              if (q != null) '${q.number} ${q.name}' else if (qNum.isNotEmpty) qNum,
+              if (reason.isNotEmpty) reason,
+            ].join(' · '),
+            extensions: [if (agent.isNotEmpty) agent],
+          ),
+        );
+        onUpdate(this, false);
+      case 30034:
+      case 30035:
+      case 30036:
+        final name = '${msg['event_name'] ?? msg['type'] ?? ''}'.trim();
+        final content = '${msg['content'] ?? msg['errmsg'] ?? ''}'.trim();
+        final severity = type == 30036
+            ? LiveEventSeverity.error
+            : type == 30035
+            ? LiveEventSeverity.warning
+            : LiveEventSeverity.info;
+        _recordEvent(
+          PbxLiveEvent(
+            at: DateTime.now(),
+            topic: type!,
+            category: LiveEventCategory.system,
+            severity: severity,
+            summary: name.isNotEmpty ? name : tr('Evento di sistema PBX'),
+            detail: content,
+          ),
+        );
+        onUpdate(this, false);
       case 30039:
         final leg = CdrTimelineLeg.fromEvent(msg);
         if (leg != null) {

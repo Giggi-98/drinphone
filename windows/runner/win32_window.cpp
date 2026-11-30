@@ -197,12 +197,30 @@ Win32Window::MessageHandler(HWND hwnd,
 
       return 0;
     }
+    case WM_ERASEBKGND: {
+      HDC hdc = reinterpret_cast<HDC>(wparam);
+      if (hdc != nullptr) {
+        RECT rect = GetClientArea();
+        DWORD light_mode = 1;
+        DWORD light_mode_size = sizeof(light_mode);
+        RegGetValue(HKEY_CURRENT_USER, kGetPreferredBrightnessRegKey,
+                    kGetPreferredBrightnessRegValue, RRF_RT_REG_DWORD,
+                    nullptr, &light_mode, &light_mode_size);
+        COLORREF bg =
+            (light_mode == 0) ? RGB(0x0A, 0x18, 0x25) : RGB(0xEE, 0xF3, 0xF7);
+        HBRUSH brush = CreateSolidBrush(bg);
+        FillRect(hdc, &rect, brush);
+        DeleteObject(brush);
+      }
+      return 1;
+    }
     case WM_SIZE: {
       RECT rect = GetClientArea();
       if (child_content_ != nullptr) {
-        // Size and position the child window.
-        MoveWindow(child_content_, rect.left, rect.top, rect.right - rect.left,
-                   rect.bottom - rect.top, TRUE);
+        // Ancora il contenuto Flutter ai bordi esatti senza copiare pixel stantii.
+        SetWindowPos(child_content_, nullptr, rect.left, rect.top,
+                     rect.right - rect.left, rect.bottom - rect.top,
+                     SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOCOPYBITS);
       }
       return 0;
     }
