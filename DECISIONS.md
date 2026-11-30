@@ -6,6 +6,13 @@ aggiungi una voce nuova in cima che cita la vecchia. Il campo chiave è
 
 ---
 
+## 2026-11-30 · Toolchain Android, scaffolding `android/` e bridge `LinphoneAndroidEngine` (`IMPLEMENTATO`, `NON TESTATO` su dispositivo fisico)
+Completa lo scaffolding Android e la prima vertical slice del bridge SIP mobile (Fase 2A):
+1. **Toolchain & scaffolding (`android/`, `it.econnet.drinphone`):** configurati JDK 17 e Android SDK (`platform-tools`, `android-35`/`36`, `build-tools 36.0.0`, `ndk-r28c`), generato `android/` con `flutter create --platforms=android --org it.econnet` e collegato il repository ufficiale Belledonne (`https://download.linphone.org/maven_repository`) con dipendenza fissata `org.linphone:linphone-sdk-android:5.5.39`.
+2. **Bridge Platform Channels (`LinphoneSipBridge.kt`, `MainActivity.kt`, `lib/core/sip/linphone_android_engine.dart`, `lib/main.dart`):** collegato `LinphoneAndroidEngine` tramite `registerMobileSipEngine` dietro `Platform.isAndroid`. Il `Core` gira con config `null` (nessun `linphonerc` su disco), gestisce i permessi runtime (`RECORD_AUDIO`, `CAMERA` su video, `BLUETOOTH_CONNECT`), espone snapshot sincroni di dispositivi audio/codec e riusa `DialogInfoTracker` in Dart per il parsing BLF (`dialog-info+xml`).
+   - **Scartato:** FFI diretto su `liblinphone.so` Android senza `Context` (perde il wrapper audio/lifecycle Android ufficiale di `linphone-sdk-android`, come già rilevato in `docs/spikes/F0-A.md`).
+   - **Da rivedere se:** in Fase 3/4 servirà integrare `Telecom` / `ConnectionService` e il rendering video `SurfaceTexture`, estendendo `LinphoneSipBridge.kt` e aggiungendo `ForegroundService` per le chiamate in background (`docs/push-e-background.md`).
+
 ## 2026-11-30 · Isolamento adattatori Win32 e factory SIP (`platform_sip_engine.dart`, Fase 1B) (`IMPLEMENTATO`, `DA VALIDARE` su Android reale)
 Completa la preparazione Fase 1 per la futura compilazione multi-piattaforma senza dipendenze Win32 eager:
 1. **`VideoSurface` e `ScreenPop` (`video_surface.dart`, `screen_pop.dart`):** spostati tutti gli handle `user32.dll`/`kernel32.dll`/`shell32.dll` in wrapper statici lazy invocati solo quando `Platform.isWindows`; aggiunto `registerScreenPopOpener` per collegare in Fase 2 gli intent Android.

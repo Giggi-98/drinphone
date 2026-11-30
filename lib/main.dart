@@ -23,6 +23,7 @@ import 'core/platform/window_attention.dart';
 import 'core/security/api_credential_store.dart';
 import 'core/security/cdr_db_store.dart';
 import 'core/security/settings_store.dart';
+import 'core/sip/linphone_android_engine.dart';
 import 'core/sip/platform_sip_engine.dart';
 import 'core/update/updater.dart';
 import 'app/brand.dart';
@@ -49,6 +50,9 @@ Future<void> main(List<String> args) async {
   // Windows usa DPAPI per file; Android e gli altri OS usano AES-256-GCM con
   // chiave master in FlutterSecureStorage (Android Keystore / Keychain).
   final boxKey = Platform.isWindows ? null : await SecureBoxKey.loadOrCreate();
+  if (Platform.isAndroid) {
+    registerMobileSipEngine(LinphoneAndroidEngine.new);
+  }
   SecureBox boxFor(String path) => defaultSecureBox(path, masterKey: boxKey);
   final phone = PhoneController(
     createPlatformSipEngine(),

@@ -32,6 +32,7 @@ lib/core/security/dpapi_box.dart    DpapiBox (DPAPI Windows) per credenziali e c
 lib/core/security/cdr_db_store.dart credenziali Database Grant cifrate (SecureBox)
 lib/core/security/profile_bundle.dart esportazione/importazione profilo cifrato .drinprof (PBKDF2+AES-256-GCM)
 lib/core/sip/linphone_ffi_engine.dart  unico adattatore liblinphone desktop (FFI, API C)
+lib/core/sip/linphone_android_engine.dart adattatore SipEngine Android (Platform Channels -> AAR)
 lib/core/sip/platform_sip_engine.dart  factory piattaforma (`LinphoneFfiEngine` desktop / hook bridge mobile)
 lib/core/platform/audio_player.dart player audio in-app (winmm.dll MCI su Windows + hook piattaforma) + Echo Test microfono (MicEchoTester)
 lib/core/platform/global_hotkeys.dart scorciatoie globali Win32 opzionali (RegisterHotKey + conferma appunti)
@@ -48,6 +49,7 @@ lib/features/contacts|history|voicemail/  rubrica, registro chiamate, casella vo
 lib/features/setup/                 scelta dell'account, procedura guidata (primo avvio, nuovo account)
 lib/core/contacts/                  contatti personali + import CSV/vCard
 test/                               controller e UI con FakeSipEngine
+android/                            runner Flutter + `LinphoneSipBridge.kt` (`linphone-sdk-android` 5.5.39)
 windows/                            runner Flutter; CMake installa l'SDK accanto all'exe
 tool/fetch_linphone_sdk.ps1         scarica SDK in third_party/ (non versionato)
 tool/build_installer.ps1            build release + installer Inno Setup + update.json firmato (-Publish: release GitHub)
@@ -66,6 +68,13 @@ spikes/f0a/                         spike F0-A (non prodotto)
 - **LinphoneFfiEngine** — core creato con config `NULL` (nessun `linphonerc`),
   `iterate()` ogni 20 ms da timer Dart: tutti i callback sul thread UI. Porte SIP
   locali casuali, video disattivato. Più chiamate contemporanee, per id.
+- **LinphoneAndroidEngine + `LinphoneSipBridge.kt`** (`IMPLEMENTATO`, `NON TESTATO` su dispositivo Android reale) —
+  adattatore Android (`it.econnet.drinphone`) su `MethodChannel('drinphone/sip')`
+  e `EventChannel('drinphone/sip_events')` verso `org.linphone:linphone-sdk-android:5.5.39`.
+  Core avviato con config `null` (nessun `linphonerc`), permessi runtime `RECORD_AUDIO`/
+  `CAMERA`/`BLUETOOTH_CONNECT` richiesti su `dial`/`answer`, snapshot sincrono
+  dispositivi/codec e riuso di `DialogInfoTracker` lato Dart per BLF. Video
+  renderizzato Android (`SurfaceTexture`) non ancora implementato.
 - **Macchina a stati chiamata** — `CallPhase`: incoming / outgoing / active /
   paused / ended / error, mappata dagli stati `LinphoneCallState`; `Released` libera
   il puntatore. **Chiamata senza audio** (`IMPLEMENTATO`, `DA VALIDARE` sul PBX):
@@ -442,7 +451,8 @@ file da importare, plugin flutter.dev); `flutter_secure_storage` ^11.2.0
 `local_notifier` 0.1.6 (MIT, barra di sistema e notifiche), `win32_registry` 3.0.3
 (BSD-3, avvio con Windows);
 `cryptography` ^2.9.0 (Ed25519 in Dart puro, firma degli aggiornamenti + AES-256-GCM in `AesGcmBox`);
-`path_provider` ^2.1.6 (cartelle applicative portabili fuori Windows); linphone-sdk-win64 5.5.39 (GPLv3 /
+`path_provider` ^2.1.6 (cartelle applicative portabili fuori Windows); linphone-sdk-win64 5.5.39 e
+`org.linphone:linphone-sdk-android:5.5.39` (GPLv3 /
 commerciale, `docs/licenze-e-compliance.md`); font Bricolage Grotesque, Onest e Red Hat Mono
 (variabili, OFL, `assets/fonts/`, stile in `DESIGN.md`). Toolchain: VS 2022 Build Tools 17.14
 (C++ + ATL), Windows SDK 10.0.26100.
