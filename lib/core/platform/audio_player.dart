@@ -139,7 +139,19 @@ enum PlaybackState { idle, loading, playing, paused }
 /// Controller condiviso per ascoltare messaggi vocali e registrazioni CDR.
 class InAppAudioPlayer extends ChangeNotifier {
   InAppAudioPlayer({AudioBackend? backend})
-    : _backend = backend ?? WindowsMciBackend();
+    : _backend = backend ?? (_platformBackendFactory?.call() ?? WindowsMciBackend());
+
+  static AudioBackend Function()? _platformBackendFactory;
+
+  /// Registra il backend audio nativo su piattaforme diverse da Windows
+  /// (es. `MediaPlayer`/`ExoPlayer` su Android).
+  static void registerPlatformBackend(AudioBackend Function()? factory) {
+    _platformBackendFactory = factory;
+  }
+
+  /// Vero quando la piattaforma corrente ha un backend di riproduzione.
+  static bool get isSupported =>
+      Platform.isWindows || _platformBackendFactory != null;
 
   final AudioBackend _backend;
   final Map<String, File> _cachedFiles = {};
@@ -366,8 +378,22 @@ class MicEchoTester extends ChangeNotifier {
     EchoRecorderBackend? backend,
     String? tempDir,
     this.maxSeconds = 5,
-  }) : _backend = backend ?? WindowsMciEchoRecorder(),
+  }) : _backend =
+           backend ?? (_platformEchoFactory?.call() ?? WindowsMciEchoRecorder()),
        _tempDir = tempDir ?? Directory.systemTemp.path;
+
+  static EchoRecorderBackend Function()? _platformEchoFactory;
+
+  /// Registra il backend di registrazione microfono su piattaforme diverse da
+  /// Windows (es. `AudioRecord` su Android).
+  static void registerPlatformBackend(EchoRecorderBackend Function()? factory) {
+    _platformEchoFactory = factory;
+  }
+
+  /// Vero quando la piattaforma corrente supporta la prova microfono locale.
+  static bool get isSupported =>
+      (Platform.isWindows || _platformEchoFactory != null) &&
+      InAppAudioPlayer.isSupported;
 
   final InAppAudioPlayer player;
   final EchoRecorderBackend _backend;

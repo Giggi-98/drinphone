@@ -976,14 +976,17 @@ class LinphoneFfiEngine implements SipEngine {
       );
       // Senza queste cartelle il core non trova grammatiche (abort) né WASAPI
       // (nessuna scheda audio): vedi F0-A, punti 2 e 6.
-      _setTopResources(
-        _factory,
-        '$exeDir${sep}linphone${sep}share'.toNativeUtf8(allocator: a),
-      );
-      _setMsPlugins(
-        _factory,
-        '$exeDir${sep}linphone${sep}plugins'.toNativeUtf8(allocator: a),
-      );
+      final bundledDir = '$exeDir${sep}linphone';
+      if (Platform.isWindows || Directory(bundledDir).existsSync()) {
+        _setTopResources(
+          _factory,
+          '$bundledDir${sep}share'.toNativeUtf8(allocator: a),
+        );
+        _setMsPlugins(
+          _factory,
+          '$bundledDir${sep}plugins'.toNativeUtf8(allocator: a),
+        );
+      }
       _setDataDir(_factory, dataDir.toNativeUtf8(allocator: a));
     });
 

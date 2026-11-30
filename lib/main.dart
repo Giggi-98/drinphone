@@ -23,7 +23,7 @@ import 'core/platform/window_attention.dart';
 import 'core/security/api_credential_store.dart';
 import 'core/security/cdr_db_store.dart';
 import 'core/security/settings_store.dart';
-import 'core/sip/linphone_ffi_engine.dart';
+import 'core/sip/platform_sip_engine.dart';
 import 'core/update/updater.dart';
 import 'app/brand.dart';
 import 'features/shell/desktop_shell.dart';
@@ -43,23 +43,27 @@ Future<void> main(List<String> args) async {
       ], await rootBundle.loadString('assets/fonts/$file'));
     }
   });
-  final paths = AppPaths.forPlatform();
+  final paths = await AppPaths.resolve();
   final installId = loadInstallId(paths.installIdFile);
   _logErrors(paths.logs, installId);
+  // Windows usa DPAPI per file; Android e gli altri OS usano AES-256-GCM con
+  // chiave master in FlutterSecureStorage (Android Keystore / Keychain).
+  final boxKey = Platform.isWindows ? null : await SecureBoxKey.loadOrCreate();
+  SecureBox boxFor(String path) => defaultSecureBox(path, masterKey: boxKey);
   final phone = PhoneController(
-    LinphoneFfiEngine(),
+    createPlatformSipEngine(),
     SettingsStore(paths.settingsFile),
     engineDataDir: paths.engineData,
     logDir: paths.logs,
     installId: installId,
-    // DPAPI esiste solo su Windows: altrove niente integrazione API per ora.
     historyStoreFor: (id) => CallHistoryStore(paths.historyFileFor(id)),
     personalStoreFor: (id) => PersonalContactsStore(paths.contactsFileFor(id)),
     reminderStore: RecallReminderStore(paths.remindersFile),
     onIncomingCall: WindowAttention.instance.request,
-    apiStoreFor: Platform.isWindows
-        ? (id) => ApiCredentialStore(paths.apiCredentialsFileFor(id))
-        : null,
+    apiStoreFor: (id) {
+      final path = paths.apiCredentialsFileFor(id);
+      return ApiCredentialStore(path, box: boxFor(path));
+    },
     openH264: Platform.isWindows ? OpenH264(paths.codecs) : null,
     updater: Platform.isWindows
         ? (Updater(
@@ -69,22 +73,26 @@ Future<void> main(List<String> args) async {
           )..startPeriodic())
         : null,
     recordingsDir: paths.recordings,
-    cacheFor: Platform.isWindows
-        ? (id) => PbxCache(paths.pbxCacheFileFor(id))
-        : null,
-    cdrStoreFor: Platform.isWindows
-        ? (id) => CdrDbStore(paths.cdrDbFileFor(id))
-        : null,
+    cacheFor: (id) {
+      final path = paths.pbxCacheFileFor(id);
+      return PbxCache(path, box: boxFor(path));
+    },
+    cdrStoreFor: (id) {
+      final path = paths.cdrDbFileFor(id);
+      return CdrDbStore(path, box: boxFor(path));
+    },
   );
   await phone.init();
   runApp(DrinPhoneApp(phone: phone));
   // Barra di sistema e notifiche (Windows); avviato con Windows: nascosto.
-  await DesktopShell.start(phone);
-  listenForCallLinks(args);
-  if (args.contains(Autostart.flag) && phone.settings.closeToTray) {
-    WidgetsBinding.instance.addPostFrameCallback(
-      (_) => WindowAttention.instance.hide(),
-    );
+  if (Platform.isWindows) {
+    await DesktopShell.start(phone);
+    listenForCallLinks(args);
+    if (args.contains(Autostart.flag) && phone.settings.closeToTray) {
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => WindowAttention.instance.hide(),
+      );
+    }
   }
 }
 

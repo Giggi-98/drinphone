@@ -3,6 +3,17 @@ import 'dart:io';
 
 import 'package:ffi/ffi.dart';
 
+/// Handler piattaforma per aprire un URI Screen Pop (`http`/`https`).
+typedef ScreenPopOpener = Future<bool> Function(Uri uri);
+
+ScreenPopOpener? _platformScreenPopOpener;
+
+/// Registra un opener di piattaforma (es. `Intent.ACTION_VIEW` / `url_launcher`
+/// su Android o macOS/Linux) usato quando [openScreenPopUrl] non riceve override.
+void registerScreenPopOpener(ScreenPopOpener? opener) {
+  _platformScreenPopOpener = opener;
+}
+
 /// Costruisce un URI HTTP/HTTPS valido sostituendo `{number}` e `{name}` nel
 /// modello configurato dall'utente. Schemi diversi o modelli non validi
 /// restituiscono `null` (niente `javascript:`, `file:`, esecuzione locale).
@@ -26,7 +37,7 @@ Uri? buildScreenPopUri(
 }
 
 /// Apre un URI `http`/`https` nel browser predefinito di Windows via
-/// `ShellExecuteW`, senza invocare la shell di sistema.
+/// `ShellExecuteW` oppure tramite opener registrato per altre piattaforme.
 Future<bool> openScreenPopUrl(
   Uri uri, {
   bool Function(Uri)? opener,
@@ -35,13 +46,18 @@ Future<bool> openScreenPopUrl(
     return false;
   }
   if (opener != null) return opener(uri);
+  if (_platformScreenPopOpener != null) {
+    return _platformScreenPopOpener!(uri);
+  }
   if (!Platform.isWindows) return false;
   return _WindowsShellOpen.open(uri.toString());
 }
 
 class _WindowsShellOpen {
-  static final _shell32 = DynamicLibrary.open('shell32.dll');
-  static final _shellExecute = _shell32.lookupFunction<
+  static DynamicLibrary? _shell32Lib;
+  static final _shellExecute = (_shell32Lib ??= DynamicLibrary.open(
+    'shell32.dll',
+  )).lookupFunction<
     IntPtr Function(
       Pointer<Void>,
       Pointer<Utf16>,
@@ -67,4 +83,3 @@ class _WindowsShellOpen {
     return _shellExecute(nullptr, op, target, nullptr, nullptr, 1) > 32;
   });
 }
-

@@ -4,7 +4,7 @@
 // database del PBX").
 import 'dart:convert';
 
-import 'api_credential_store.dart' show DpapiBox;
+import 'secure_box.dart';
 
 class CdrDbCredentials {
   const CdrDbCredentials({
@@ -35,8 +35,9 @@ class CdrDbCredentials {
 }
 
 class CdrDbStore {
-  CdrDbStore(String path) : _box = DpapiBox(path);
-  final DpapiBox _box;
+  CdrDbStore(String path, {SecureBox? box})
+    : _box = box ?? defaultSecureBox(path);
+  final SecureBox _box;
 
   bool get isSet => _box.exists;
 

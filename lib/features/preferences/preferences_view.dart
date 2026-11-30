@@ -1191,83 +1191,85 @@ class _AudioSettingsState extends State<AudioSettings> {
             ),
             style: TextStyle(fontSize: 12, color: c.muted),
           ),
-          const SizedBox(height: DrinSpace.s4),
-          ListenableBuilder(
-            listenable: p.echoTester,
-            builder: (_, _) {
-              final echo = p.echoTester;
-              final busy = echo.phase != EchoTestPhase.idle;
-              final status = switch (echo.phase) {
-                EchoTestPhase.idle => tr(
-                  'Registra fino a 5 secondi dal microfono e riascolta subito in cuffia.',
-                ),
-                EchoTestPhase.recording => tr(
-                  'Parla ora nel microfono… ({s} s)',
-                  {'s': echo.secondsLeft},
-                ),
-                EchoTestPhase.playing => tr('Riproduzione test microfono in corso…'),
-              };
-              return Container(
-                padding: const EdgeInsets.all(DrinSpace.s3),
-                decoration: BoxDecoration(
-                  color: c.raised,
-                  border: Border.all(color: c.line),
-                  borderRadius: BorderRadius.circular(DrinRadius.row),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Icon(
-                          echo.phase == EchoTestPhase.recording
-                              ? Icons.mic_rounded
-                              : echo.phase == EchoTestPhase.playing
-                              ? Icons.volume_up_rounded
-                              : Icons.graphic_eq_rounded,
-                          size: 18,
-                          color: busy ? c.primary : c.muted,
-                        ),
-                        const SizedBox(width: DrinSpace.s2),
-                        Expanded(
-                          child: Text(
-                            status,
-                            style: DrinText.body.copyWith(color: c.ink),
+          if (MicEchoTester.isSupported) ...[
+            const SizedBox(height: DrinSpace.s4),
+            ListenableBuilder(
+              listenable: p.echoTester,
+              builder: (_, _) {
+                final echo = p.echoTester;
+                final busy = echo.phase != EchoTestPhase.idle;
+                final status = switch (echo.phase) {
+                  EchoTestPhase.idle => tr(
+                    'Registra fino a 5 secondi dal microfono e riascolta subito in cuffia.',
+                  ),
+                  EchoTestPhase.recording => tr(
+                    'Parla ora nel microfono… ({s} s)',
+                    {'s': echo.secondsLeft},
+                  ),
+                  EchoTestPhase.playing => tr('Riproduzione test microfono in corso…'),
+                };
+                return Container(
+                  padding: const EdgeInsets.all(DrinSpace.s3),
+                  decoration: BoxDecoration(
+                    color: c.raised,
+                    border: Border.all(color: c.line),
+                    borderRadius: BorderRadius.circular(DrinRadius.row),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Icon(
+                            echo.phase == EchoTestPhase.recording
+                                ? Icons.mic_rounded
+                                : echo.phase == EchoTestPhase.playing
+                                ? Icons.volume_up_rounded
+                                : Icons.graphic_eq_rounded,
+                            size: 18,
+                            color: busy ? c.primary : c.muted,
                           ),
-                        ),
-                        if (!busy)
-                          OutlinedButton.icon(
-                            onPressed: echo.start,
-                            icon: const Icon(Icons.mic_none_rounded, size: 17),
-                            label: Text(tr('Prova audio (Echo Test)')),
-                          )
-                        else ...[
-                          if (echo.phase == EchoTestPhase.recording) ...[
-                            FilledButton(
-                              onPressed: echo.finishRecordingAndPlay,
-                              child: Text(tr('Riascolta ora')),
+                          const SizedBox(width: DrinSpace.s2),
+                          Expanded(
+                            child: Text(
+                              status,
+                              style: DrinText.body.copyWith(color: c.ink),
                             ),
-                            const SizedBox(width: DrinSpace.s2),
-                          ],
-                          OutlinedButton(
-                            onPressed: echo.stop,
-                            child: Text(tr('Ferma')),
                           ),
+                          if (!busy)
+                            OutlinedButton.icon(
+                              onPressed: echo.start,
+                              icon: const Icon(Icons.mic_none_rounded, size: 17),
+                              label: Text(tr('Prova audio (Echo Test)')),
+                            )
+                          else ...[
+                            if (echo.phase == EchoTestPhase.recording) ...[
+                              FilledButton(
+                                onPressed: echo.finishRecordingAndPlay,
+                                child: Text(tr('Riascolta ora')),
+                              ),
+                              const SizedBox(width: DrinSpace.s2),
+                            ],
+                            OutlinedButton(
+                              onPressed: echo.stop,
+                              child: Text(tr('Ferma')),
+                            ),
+                          ],
                         ],
-                      ],
-                    ),
-                    if (echo.error != null) ...[
-                      const SizedBox(height: DrinSpace.s1),
-                      Text(
-                        echo.error!,
-                        style: DrinText.detail.copyWith(color: c.busyText),
                       ),
+                      if (echo.error != null) ...[
+                        const SizedBox(height: DrinSpace.s1),
+                        Text(
+                          echo.error!,
+                          style: DrinText.detail.copyWith(color: c.busyText),
+                        ),
+                      ],
                     ],
-                  ],
-                ),
-              );
-            },
-          ),
+                  ),
+                );
+              },
+            ),
+          ],
         ],
       ),
     );
@@ -1533,7 +1535,7 @@ class _LocalRecordingsCardState extends State<_LocalRecordingsCard> {
                                 ],
                               ),
                             ),
-                            if (playable)
+                            if (playable && InAppAudioPlayer.isSupported)
                               OutlinedButton.icon(
                                 onPressed: () => p.mediaPlayer.togglePlay(
                                   key,

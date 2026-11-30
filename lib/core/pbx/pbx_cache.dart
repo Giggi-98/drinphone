@@ -3,7 +3,7 @@ import 'dart:isolate';
 
 import 'package:flutter/foundation.dart' show visibleForTesting;
 
-import '../security/api_credential_store.dart';
+import '../security/secure_box.dart';
 import 'yeastar_api.dart';
 
 /// Ultimi dati letti da un PBX (interni, reparti, rubrica aziendale, casella
@@ -24,8 +24,9 @@ typedef PbxCached = ({
 });
 
 class PbxCache {
-  PbxCache(String path) : _box = DpapiBox(path);
-  final DpapiBox _box;
+  PbxCache(String path, {SecureBox? box})
+    : _box = box ?? defaultSecureBox(path);
+  final SecureBox _box;
 
   // Un salvataggio alla volta per file (anche fra la connessione lasciata al
   // logout e quella nuova): due scritture parallele userebbero lo stesso file
@@ -45,10 +46,10 @@ class PbxCache {
     String? recordCode,
     DateTime? contactsAt,
   }) {
-    final path = _box.path;
-    return _saving[path] = (_saving[path] ?? Future.value()).then(
+    final box = _box;
+    return _saving[box.path] = (_saving[box.path] ?? Future.value()).then(
       (_) => Isolate.run(
-        () => DpapiBox(path).write(
+        () => box.write(
           _encode(
             directory,
             orgs,
@@ -108,8 +109,8 @@ class PbxCache {
 
   /// Null se assente, illeggibile o di un formato diverso.
   Future<PbxCached?> load() {
-    final path = _box.path;
-    return Isolate.run(() async => _decode(await DpapiBox(path).read()));
+    final box = _box;
+    return Isolate.run(() async => _decode(await box.read()));
   }
 
   static PbxCached? _decode(String? plain) {

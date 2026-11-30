@@ -55,87 +55,91 @@ final class _Msg extends Struct {
 const _wmCreate = 0x8000 + 1; // WM_APP + 1: wParam = richiesta, lParam = owner
 const _wmDestroy = 0x8000 + 2; // WM_APP + 2: wParam = hwnd
 
-final _user32 = DynamicLibrary.open('user32.dll');
-final _kernel32 = DynamicLibrary.open('kernel32.dll');
+abstract final class _Win32Video {
+  static final _user32 = DynamicLibrary.open('user32.dll');
+  static final _kernel32 = DynamicLibrary.open('kernel32.dll');
 
-final _findWindow = _user32
-    .lookupFunction<
-      IntPtr Function(Pointer<Utf16>, Pointer<Utf16>),
-      int Function(Pointer<Utf16>, Pointer<Utf16>)
-    >('FindWindowW');
-final _create = _user32
-    .lookupFunction<
-      IntPtr Function(
-        Uint32,
-        Pointer<Utf16>,
-        Pointer<Utf16>,
-        Uint32,
-        Int32,
-        Int32,
-        Int32,
-        Int32,
-        IntPtr,
-        IntPtr,
-        IntPtr,
-        Pointer<Void>,
-      ),
-      int Function(
-        int,
-        Pointer<Utf16>,
-        Pointer<Utf16>,
-        int,
-        int,
-        int,
-        int,
-        int,
-        int,
-        int,
-        int,
-        Pointer<Void>,
-      )
-    >('CreateWindowExW');
-final _setPos = _user32
-    .lookupFunction<
-      Int32 Function(IntPtr, IntPtr, Int32, Int32, Int32, Int32, Uint32),
-      int Function(int, int, int, int, int, int, int)
-    >('SetWindowPos');
-final _clientToScreen = _user32
-    .lookupFunction<
-      Int32 Function(IntPtr, Pointer<_Point>),
-      int Function(int, Pointer<_Point>)
-    >('ClientToScreen');
-final _showAsync = _user32
-    .lookupFunction<Int32 Function(IntPtr, Int32), int Function(int, int)>(
-      'ShowWindowAsync',
-    );
-final _destroyWindow = _user32
-    .lookupFunction<Int32 Function(IntPtr), int Function(int)>('DestroyWindow');
-final _getMessage = _user32
-    .lookupFunction<
-      Int32 Function(Pointer<_Msg>, IntPtr, Uint32, Uint32),
-      int Function(Pointer<_Msg>, int, int, int)
-    >('GetMessageW');
-final _peekMessage = _user32
-    .lookupFunction<
-      Int32 Function(Pointer<_Msg>, IntPtr, Uint32, Uint32, Uint32),
-      int Function(Pointer<_Msg>, int, int, int, int)
-    >('PeekMessageW');
-final _translate = _user32
-    .lookupFunction<Int32 Function(Pointer<_Msg>), int Function(Pointer<_Msg>)>(
-      'TranslateMessage',
-    );
-final _dispatch = _user32
-    .lookupFunction<
-      IntPtr Function(Pointer<_Msg>),
-      int Function(Pointer<_Msg>)
-    >('DispatchMessageW');
-final _postThreadMessage = _user32
-    .lookupFunction<
-      Int32 Function(Uint32, Uint32, IntPtr, IntPtr),
-      int Function(int, int, int, int)
-    >('PostThreadMessageW');
-final _currentThreadId = _kernel32
-    .lookupFunction<Uint32 Function(), int Function()>('GetCurrentThreadId');
+  static final findWindow = _user32
+      .lookupFunction<
+        IntPtr Function(Pointer<Utf16>, Pointer<Utf16>),
+        int Function(Pointer<Utf16>, Pointer<Utf16>)
+      >('FindWindowW');
+  static final createWindow = _user32
+      .lookupFunction<
+        IntPtr Function(
+          Uint32,
+          Pointer<Utf16>,
+          Pointer<Utf16>,
+          Uint32,
+          Int32,
+          Int32,
+          Int32,
+          Int32,
+          IntPtr,
+          IntPtr,
+          IntPtr,
+          Pointer<Void>,
+        ),
+        int Function(
+          int,
+          Pointer<Utf16>,
+          Pointer<Utf16>,
+          int,
+          int,
+          int,
+          int,
+          int,
+          int,
+          int,
+          int,
+          Pointer<Void>,
+        )
+      >('CreateWindowExW');
+  static final setPos = _user32
+      .lookupFunction<
+        Int32 Function(IntPtr, IntPtr, Int32, Int32, Int32, Int32, Uint32),
+        int Function(int, int, int, int, int, int, int)
+      >('SetWindowPos');
+  static final clientToScreen = _user32
+      .lookupFunction<
+        Int32 Function(IntPtr, Pointer<_Point>),
+        int Function(int, Pointer<_Point>)
+      >('ClientToScreen');
+  static final showAsync = _user32
+      .lookupFunction<Int32 Function(IntPtr, Int32), int Function(int, int)>(
+        'ShowWindowAsync',
+      );
+  static final destroyWindow = _user32
+      .lookupFunction<Int32 Function(IntPtr), int Function(int)>(
+        'DestroyWindow',
+      );
+  static final getMessage = _user32
+      .lookupFunction<
+        Int32 Function(Pointer<_Msg>, IntPtr, Uint32, Uint32),
+        int Function(Pointer<_Msg>, int, int, int)
+      >('GetMessageW');
+  static final peekMessage = _user32
+      .lookupFunction<
+        Int32 Function(Pointer<_Msg>, IntPtr, Uint32, Uint32, Uint32),
+        int Function(Pointer<_Msg>, int, int, int, int)
+      >('PeekMessageW');
+  static final translate = _user32
+      .lookupFunction<Int32 Function(Pointer<_Msg>), int Function(Pointer<_Msg>)>(
+        'TranslateMessage',
+      );
+  static final dispatch = _user32
+      .lookupFunction<
+        IntPtr Function(Pointer<_Msg>),
+        int Function(Pointer<_Msg>)
+      >('DispatchMessageW');
+  static final postThreadMessage = _user32
+      .lookupFunction<
+        Int32 Function(Uint32, Uint32, IntPtr, IntPtr),
+        int Function(int, int, int, int)
+      >('PostThreadMessageW');
+  static final currentThreadId = _kernel32
+      .lookupFunction<Uint32 Function(), int Function()>('GetCurrentThreadId');
+}
 
 /// Corpo del thread delle finestre video: ciclo di messaggi che non torna mai
 /// all'event loop Dart (così l'isolate resta sullo stesso thread di sistema).
@@ -146,12 +150,12 @@ void _videoThread(SendPort out) {
   final cls = 'STATIC'.toNativeUtf16();
   final title = ''.toNativeUtf16();
   // Crea la coda dei messaggi prima di annunciare il thread.
-  _peekMessage(msg, 0, 0, 0, 0);
-  out.send(_currentThreadId());
-  while (_getMessage(msg, 0, 0, 0) > 0) {
+  _Win32Video.peekMessage(msg, 0, 0, 0, 0);
+  out.send(_Win32Video.currentThreadId());
+  while (_Win32Video.getMessage(msg, 0, 0, 0) > 0) {
     final m = msg.ref;
     if (m.hwnd == 0 && m.message == _wmCreate) {
-      final hwnd = _create(
+      final hwnd = _Win32Video.createWindow(
         wsExNoActivate | wsExToolWindow,
         cls,
         title,
@@ -167,10 +171,10 @@ void _videoThread(SendPort out) {
       );
       out.send((m.wParam, hwnd));
     } else if (m.hwnd == 0 && m.message == _wmDestroy) {
-      _destroyWindow(m.wParam);
+      _Win32Video.destroyWindow(m.wParam);
     } else {
-      _translate(msg);
-      _dispatch(msg);
+      _Win32Video.translate(msg);
+      _Win32Video.dispatch(msg);
     }
   }
 }
@@ -202,12 +206,12 @@ class _VideoThread {
     final id = _next++;
     final done = Completer<int>();
     _pending[id] = done;
-    _postThreadMessage(tid, _wmCreate, id, owner);
+    _Win32Video.postThreadMessage(tid, _wmCreate, id, owner);
     return done.future;
   }
 
   Future<void> destroy(int hwnd) async =>
-      _postThreadMessage(await _start(), _wmDestroy, hwnd, 0);
+      _Win32Video.postThreadMessage(await _start(), _wmDestroy, hwnd, 0);
 }
 
 class VideoSurface {
@@ -231,7 +235,10 @@ class VideoSurface {
     if (!Platform.isWindows) return null;
     if (owner == 0) {
       owner = using(
-        (a) => _findWindow(_ownerClass.toNativeUtf16(allocator: a), nullptr),
+        (a) => _Win32Video.findWindow(
+          _ownerClass.toNativeUtf16(allocator: a),
+          nullptr,
+        ),
       );
     }
     if (owner == 0) return null;
@@ -242,18 +249,19 @@ class VideoSurface {
   /// Posizione in pixel fisici relativa all'area client della finestra
   /// dell'app; convertita in coordinate di schermo (segue gli spostamenti).
   void place(int x, int y, int w, int h) {
+    if (!Platform.isWindows) return;
     final (sx, sy) = using((a) {
       final p = a<_Point>()
         ..ref.x = x
         ..ref.y = y;
-      _clientToScreen(_owner, p);
+      _Win32Video.clientToScreen(_owner, p);
       return (p.ref.x, p.ref.y);
     });
     final r = (sx, sy, w, h);
     if (r == _last) return;
     _last = r;
     // Asincrono: la finestra è di un altro thread, mai aspettarlo da qui.
-    _setPos(
+    _Win32Video.setPos(
       handle,
       0,
       sx,
@@ -266,9 +274,13 @@ class VideoSurface {
 
   /// Nascosta (asincrono: la finestra è del thread video).
   void hide() {
+    if (!Platform.isWindows) return;
     _last = null;
-    _showAsync(handle, 0);
+    _Win32Video.showAsync(handle, 0);
   }
 
-  void destroy() => _VideoThread.instance.destroy(handle);
+  void destroy() {
+    if (!Platform.isWindows) return;
+    _VideoThread.instance.destroy(handle);
+  }
 }

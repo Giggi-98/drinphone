@@ -6,6 +6,18 @@ aggiungi una voce nuova in cima che cita la vecchia. Il campo chiave è
 
 ---
 
+## 2026-11-30 · Isolamento adattatori Win32 e factory SIP (`platform_sip_engine.dart`, Fase 1B) (`IMPLEMENTATO`, `DA VALIDARE` su Android reale)
+Completa la preparazione Fase 1 per la futura compilazione multi-piattaforma senza dipendenze Win32 eager:
+1. **`VideoSurface` e `ScreenPop` (`video_surface.dart`, `screen_pop.dart`):** spostati tutti gli handle `user32.dll`/`kernel32.dll`/`shell32.dll` in wrapper statici lazy invocati solo quando `Platform.isWindows`; aggiunto `registerScreenPopOpener` per collegare in Fase 2 gli intent Android.
+2. **Backend audio e factory SIP (`audio_player.dart`, `platform_sip_engine.dart`, `main.dart`, `linphone_ffi_engine.dart`):** aggiunti `registerPlatformBackend` + `isSupported` su `InAppAudioPlayer` e `MicEchoTester`, factory `createPlatformSipEngine()` con hook `registerMobileSipEngine` (e fallback sicuro `_UnsupportedMobileSipEngine` su mobile fino allo spike `F0-A Android`), e guardia `Platform.isWindows` attorno a `DesktopShell.start` / `listenForCallLinks`.
+   - **Da rivedere se:** durante l'integrazione Gradle su Android alcuni plugin solo-desktop (`tray_manager`, `local_notifier`, `win32_registry`) generassero warning o conflitti di build, spostandoli in import condizionali o package separati.
+
+## 2026-11-30 · Storage cifrato portabile (`SecureBox`: DPAPI Windows + AES-256-GCM mobile) e `AppPaths.resolve` (`IMPLEMENTATO`, `DA VALIDARE` su Android reale)
+Prepara la Fase 1 della parità Android disaccoppiando credenziali API, CDR DB, cache PBX e percorsi app da Windows:
+1. **Contratto `SecureBox` (`secure_box.dart`, `dpapi_box.dart`):** mantenuto `DpapiBox` invariato su Windows (nessuna migrazione per i file `.dpapi` esistenti); introdotto `AesGcmBox` (`AES-256-GCM` via `package:cryptography`) con chiave master a 256 bit generata una volta e salvata in `FlutterSecureStorage` (`Android Keystore / Keychain / libsecret`), passata come `Uint8List` dentro `Isolate.run` così `PbxCache` continua a girare fuori dal thread UI senza usare `MethodChannel` nei background isolate.
+2. **Percorsi portabili (`app_paths.dart`, `main.dart`):** aggiunto `AppPaths.resolve()` via `path_provider` fuori Windows (`%APPDATA%\Econnet\DrinPhone` preservato su Windows) e rimosso il blocco `Platform.isWindows ? ... : null` su `apiStoreFor`, `cacheFor` e `cdrStoreFor`.
+   - **Da rivedere se:** su Android l'Android Keystore invalidasse la chiave master dopo backup/ripristino dispositivo (fallback: rigenerare la chiave e richiedere reinserimento credenziali API/CDR, mentre la cache PBX si ripopola dal PBX).
+
 ## 2026-11-30 · Sezione `Eventi PBX` separata nella colonna laterale (`IMPLEMENTATO`, `DA VALIDARE` su Windows/PBX reale)
 Aggiorna `2026-11-30 · Eventi real-time estesi, conferenze attive e cronaca eventi PBX`:
 1. **Voce dedicata in sidebar (`home_screen.dart`, `pbx_events_view.dart`, `live_calls_view.dart`):** rimosso il toggle/pannello inline dalla vista `Live`; aggiunta la sezione **Eventi PBX** (`_Section.pbxEvents`, visibile nella colonna di sinistra quando `p.hasLiveCalls`, con badge contatore solo in presenza di avvisi/errori) resa da `PbxEventsView` solo su scelta esplicita dell'utente.

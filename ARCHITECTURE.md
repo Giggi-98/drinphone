@@ -20,20 +20,23 @@ lib/app/brand.dart                  logo DRIN per tema, badge canale (Alpha) e v
 lib/core/update/updater.dart        aggiornamenti dalle GitHub Releases (manifest firmato)
 lib/features/update/                pannello e finestra "Aggiornamento"
 assets/brand/                       logo "Drin!" bianco monocromatico (1x, 2.0x)
-lib/core/app_paths.dart             cartelle dati: %APPDATA%\Econnet\DrinPhone
+lib/core/app_paths.dart             cartelle dati (Windows: %APPDATA%\Econnet\DrinPhone; altrove via path_provider)
 lib/core/call_history.dart          cronologia chiamate locale e note per chiamata
 lib/core/recall_reminders.dart      promemoria locali di richiamata (JSON)
 lib/core/install_id.dart            ID casuale dell'installazione (supporto, solo locale)
 lib/core/sip/sip_engine.dart        porta astratta SipEngine + tipi neutri
 lib/core/pbx/pbx_sync.dart          registro delle voci sincronizzabili dalle API PBX
 lib/core/pbx/pbx_cdr.dart           CDR dal database del PBX (Database Grant, MySQL)
-lib/core/security/cdr_db_store.dart credenziali Database Grant cifrate (DPAPI)
+lib/core/security/secure_box.dart   contratto SecureBox + AesGcmBox (AES-256-GCM con chiave in FlutterSecureStorage)
+lib/core/security/dpapi_box.dart    DpapiBox (DPAPI Windows) per credenziali e cache PBX
+lib/core/security/cdr_db_store.dart credenziali Database Grant cifrate (SecureBox)
 lib/core/security/profile_bundle.dart esportazione/importazione profilo cifrato .drinprof (PBKDF2+AES-256-GCM)
-lib/core/sip/linphone_ffi_engine.dart  unico adattatore liblinphone (FFI, API C)
-lib/core/platform/audio_player.dart player audio in-app (winmm.dll MCI) per VM/CDR + Echo Test microfono (MicEchoTester)
+lib/core/sip/linphone_ffi_engine.dart  unico adattatore liblinphone desktop (FFI, API C)
+lib/core/sip/platform_sip_engine.dart  factory piattaforma (`LinphoneFfiEngine` desktop / hook bridge mobile)
+lib/core/platform/audio_player.dart player audio in-app (winmm.dll MCI su Windows + hook piattaforma) + Echo Test microfono (MicEchoTester)
 lib/core/platform/global_hotkeys.dart scorciatoie globali Win32 opzionali (RegisterHotKey + conferma appunti)
 lib/core/platform/mic_busy_monitor.dart rilevamento microfono in uso da altre app Windows + fasce orarie Auto-DND
-lib/core/platform/screen_pop.dart   Screen Pop HTTP/HTTPS verso CRM via ShellExecuteW (shell32.dll)
+lib/core/platform/screen_pop.dart   Screen Pop HTTP/HTTPS (ShellExecuteW Windows + hook piattaforma)
 lib/core/security/settings_store.dart  impostazioni JSON + password in storage sicuro
 lib/features/shell/home_screen.dart barra sezioni, barra composizione, tasto BLF, griglia interni
 lib/features/shell/function_keys_panel.dart pannello laterale/modale Tasti funzione / BLF (BLF interni/trunk/*8XX/*9XX, impegno linea, chiamate rapide, DTMF, parcheggio, pickup, DND, code)
@@ -184,8 +187,9 @@ spikes/f0a/                         spike F0-A (non prodotto)
   (`lib/core/pbx/`): `get_token` con Client ID/Secret, refresh a 25 min, `del_token`
   all'uscita, `extension/list` paginato e `organization/list` (reparti), riletti
   ogni 60 s per la presenza. Interni del PBX uniti a quelli manuali
-  (senza il proprio, max 100 in BLF). Solo Windows. Credenziali in
-  `ApiCredentialStore` (DPAPI, sola scrittura dalla UI, DECISIONS 2026-10-28 bis).
+  (senza il proprio, max 100 in BLF). Credenziali in
+  `ApiCredentialStore` (`DpapiBox` su Windows, `AesGcmBox` con chiave in
+  Keystore/Keychain altrove; sola scrittura dalla UI, DECISIONS 2026-10-28 bis).
 - **Rubrica aziendale** (`IMPLEMENTATO`, verificato sul pilota) — `company_contact/list`
   (pagine da 500) letta ogni 6 ore anche fra un accesso e l'altro (data nella
   cache) o con "Sincronizza ora" (`sync(full: true)`), in memoria e nella cache
@@ -437,8 +441,8 @@ file da importare, plugin flutter.dev); `flutter_secure_storage` ^11.2.0
 (Windows: richiede componente VS "C++ ATL"); `mysql_client` 0.0.27 (BSD-3, CDR via Database Grant); `tray_manager` 0.5.3 e
 `local_notifier` 0.1.6 (MIT, barra di sistema e notifiche), `win32_registry` 3.0.3
 (BSD-3, avvio con Windows);
-`cryptography` ^2.9.0 (Ed25519 in Dart
-puro, firma degli aggiornamenti); linphone-sdk-win64 5.5.39 (GPLv3 /
+`cryptography` ^2.9.0 (Ed25519 in Dart puro, firma degli aggiornamenti + AES-256-GCM in `AesGcmBox`);
+`path_provider` ^2.1.6 (cartelle applicative portabili fuori Windows); linphone-sdk-win64 5.5.39 (GPLv3 /
 commerciale, `docs/licenze-e-compliance.md`); font Bricolage Grotesque, Onest e Red Hat Mono
 (variabili, OFL, `assets/fonts/`, stile in `DESIGN.md`). Toolchain: VS 2022 Build Tools 17.14
 (C++ + ATL), Windows SDK 10.0.26100.
