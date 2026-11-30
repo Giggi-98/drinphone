@@ -89,6 +89,7 @@ class StatusAvatar extends StatelessWidget {
     this.presence = '',
     this.size = 40,
     this.stale = false,
+    this.badgeBg,
     this.details = const [],
   });
   final String name;
@@ -102,6 +103,9 @@ class StatusAvatar extends StatelessWidget {
   final bool stale;
   final String presence;
   final double size;
+
+  /// Colore di stacco attorno al bollino di presenza (es. `c.card` su tessera).
+  final Color? badgeBg;
 
   @override
   Widget build(BuildContext context) {
@@ -165,6 +169,14 @@ class StatusAvatar extends StatelessWidget {
                     color: ring ?? (offline ? c.line : Colors.transparent),
                     width: 2,
                   ),
+                  boxShadow: blf == BlfStatus.ringing && ring != null
+                      ? [
+                          BoxShadow(
+                            color: ring.withValues(alpha: 0.35),
+                            blurRadius: 8,
+                          ),
+                        ]
+                      : null,
                 ),
                 child: AnimatedOpacity(
                   duration: DrinMotion.of(context, DrinMotion.base),
@@ -183,8 +195,8 @@ class StatusAvatar extends StatelessWidget {
                 ),
               ),
               Positioned(
-                right: -2,
-                bottom: -2,
+                right: -1,
+                bottom: -1,
                 child: AnimatedSwitcher(
                   duration: DrinMotion.of(context, DrinMotion.fast),
                   transitionBuilder: (child, anim) =>
@@ -194,11 +206,18 @@ class StatusAvatar extends StatelessWidget {
                       : Container(
                           key: ValueKey(presence),
                           decoration: BoxDecoration(
-                            color: c.surface,
+                            color: badgeBg ?? c.surface,
                             shape: BoxShape.circle,
+                            border: Border.all(
+                              color: badgeBg ?? c.surface,
+                              width: 1.5,
+                            ),
                           ),
-                          padding: const EdgeInsets.all(1.5),
-                          child: Icon(p.$1, size: size * 0.38, color: p.$2),
+                          child: Icon(
+                            p.$1,
+                            size: (size * 0.36).clamp(11.0, 16.0),
+                            color: p.$2,
+                          ),
                         ),
                 ),
               ),
@@ -762,6 +781,7 @@ class _LiveChipState extends State<LiveChip> {
     return Tooltip(
       message: who.isEmpty ? '$word · $time' : '$word · $who · $time',
       child: Container(
+        height: 22,
         padding: const EdgeInsets.symmetric(horizontal: DrinSpace.s2),
         decoration: BoxDecoration(
           color: color.withValues(alpha: 0.14),
@@ -770,6 +790,7 @@ class _LiveChipState extends State<LiveChip> {
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.center,
           children: [
             Icon(icon, size: 12, color: color),
             if (!widget.dense && who.isNotEmpty) ...[
@@ -779,14 +800,28 @@ class _LiveChipState extends State<LiveChip> {
                   who,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: DrinText.label.copyWith(color: c.ink),
+                  strutStyle: const StrutStyle(
+                    fontSize: 12,
+                    height: 1.15,
+                    forceStrutHeight: true,
+                  ),
+                  style: DrinText.label.copyWith(color: c.ink, height: 1.15),
                 ),
               ),
             ],
             const SizedBox(width: DrinSpace.s1),
             Text(
               time,
-              style: DrinText.number.copyWith(fontSize: 11, color: c.ink),
+              strutStyle: const StrutStyle(
+                fontSize: 11,
+                height: 1.15,
+                forceStrutHeight: true,
+              ),
+              style: DrinText.number.copyWith(
+                fontSize: 11,
+                color: c.ink,
+                height: 1.15,
+              ),
             ),
           ],
         ),

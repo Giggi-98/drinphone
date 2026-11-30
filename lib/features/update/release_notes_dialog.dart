@@ -198,12 +198,15 @@ class _Section extends StatelessWidget {
                           ),
                         ),
                         Expanded(
-                          child: Text(
-                            item,
-                            style: TextStyle(
-                              color: c.text,
-                              fontSize: 13,
-                              height: 1.35,
+                          child: Text.rich(
+                            _inlineMarkdown(
+                              item,
+                              TextStyle(
+                                color: c.text,
+                                fontSize: 13,
+                                height: 1.38,
+                              ),
+                              c,
                             ),
                           ),
                         ),
@@ -217,4 +220,58 @@ class _Section extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Converte il markdown inline semplice usato in `release-notes/*.md`
+/// (`**grassetto**`, `*corsivo*`, `` `codice` ``) in [InlineSpan] ricorsivi,
+/// senza mostrare i delimitatori grezzi né alterare asterischi isolati (`*801`).
+TextSpan _inlineMarkdown(String text, TextStyle base, DrinColors c) {
+  final pattern = RegExp(
+    r'\*\*(.+?)\*\*|`([^`]+)`|(?<!\*)\*([^*\s][^*]*?)\*(?!\*)',
+  );
+  final spans = <InlineSpan>[];
+  var cursor = 0;
+  for (final m in pattern.allMatches(text)) {
+    if (m.start > cursor) {
+      spans.add(TextSpan(text: text.substring(cursor, m.start)));
+    }
+    if (m.group(1) case final bold?) {
+      final boldStyle = base.copyWith(
+        fontWeight: FontWeight.w700,
+        color: c.ink,
+      );
+      spans.add(_inlineMarkdown(bold, boldStyle, c));
+    } else if (m.group(2) case final code?) {
+      spans.add(
+        TextSpan(
+          text: code,
+          style: DrinText.number.copyWith(
+            fontSize: (base.fontSize ?? 13) - 0.5,
+            fontWeight: base.fontWeight ?? FontWeight.w500,
+            color: c.primary,
+            backgroundColor: c.panel,
+          ),
+        ),
+      );
+    } else if (m.group(3) case final italic?) {
+      spans.add(
+        _inlineMarkdown(
+          italic,
+          base.copyWith(fontStyle: FontStyle.italic),
+          c,
+        ),
+      );
+    }
+    cursor = m.end;
+  }
+  if (cursor < text.length) {
+    spans.add(TextSpan(text: text.substring(cursor)));
+  }
+  if (spans.length == 1 && spans.first is TextSpan) {
+    final only = spans.first as TextSpan;
+    if (only.style == null && only.children == null) {
+      return TextSpan(text: only.text, style: base);
+    }
+  }
+  return TextSpan(style: base, children: spans);
 }

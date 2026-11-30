@@ -114,4 +114,66 @@ Testo libero prima delle sezioni
       expect(find.text('Novità'), findsNothing);
     });
   }
+
+  testWidgets('markdown inline (**grassetto**, *corsivo*, `codice`) renderizzato pulito', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(640, 720);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    final notes = ReleaseNotes.parse('0.1.23', '''
+## Novità
+- **Scala unica (`DrinButtons`):** supporto *Non disturbare* e prefisso *801.
+''');
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildTheme(Brightness.dark),
+        home: ReleaseNotesDialog(notes: notes),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // Nessun marcatore grezzo `**` o backtick visibile; l'asterisco isolato *801 resta.
+    expect(find.textContaining('**'), findsNothing);
+    expect(find.textContaining('`'), findsNothing);
+    expect(
+      find.text('Scala unica (DrinButtons): supporto Non disturbare e prefisso *801.'),
+      findsOneWidget,
+    );
+
+    // Verifica presenza span grassetto, monospace codice e corsivo.
+    final rich = tester.widget<RichText>(
+      find.byWidgetPredicate(
+        (w) =>
+            w is RichText &&
+            w.text.toPlainText().contains('Scala unica (DrinButtons):'),
+      ),
+    );
+    final flattened = <TextSpan>[];
+    void walk(InlineSpan s) {
+      if (s is TextSpan) {
+        if ((s.text ?? '').isNotEmpty) flattened.add(s);
+        for (final ch in s.children ?? const <InlineSpan>[]) {
+          walk(ch);
+        }
+      }
+    }
+
+    walk(rich.text);
+    expect(
+      flattened.any(
+        (s) => s.text == 'DrinButtons' && s.style?.fontWeight == FontWeight.w700,
+      ),
+      isTrue,
+    );
+    expect(
+      flattened.any(
+        (s) =>
+            s.text == 'Non disturbare' &&
+            s.style?.fontStyle == FontStyle.italic,
+      ),
+      isTrue,
+    );
+  });
 }

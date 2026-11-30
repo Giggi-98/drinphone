@@ -70,7 +70,7 @@ void main() {
             accounts: [
               SipAccount(username: '305', password: 'p', domain: '127.0.0.1'),
             ],
-            pbx: [PbxConnectionInfo('a', 'PBX')],
+            pbx: [PbxConnectionInfo('a', 'PBX', realtime: true)],
           ),
         );
         final phone = PhoneController(
@@ -172,7 +172,7 @@ void main() {
             accounts: [
               SipAccount(username: '305', password: 'p', domain: '127.0.0.1'),
             ],
-            pbx: [PbxConnectionInfo('a', 'PBX')],
+            pbx: [PbxConnectionInfo('a', 'PBX', realtime: true)],
             view: {'ext.byState': '1'},
           ),
         );
@@ -271,7 +271,7 @@ void main() {
             accounts: [
               SipAccount(username: '305', password: 'p', domain: '127.0.0.1'),
             ],
-            pbx: [PbxConnectionInfo('a', 'PBX')],
+            pbx: [PbxConnectionInfo('a', 'PBX', realtime: true)],
             view: {'ext.rows': '1'},
           ),
         );
@@ -318,6 +318,47 @@ void main() {
           final size = tester.getSize(btns.at(i));
           expect(size, const Size(32, 32));
         }
+
+        // I pulsanti di testata e topbar sono allineati sulla griglia da 4 (32x32).
+        expect(
+          tester.getSize(
+            find.ancestor(
+              of: find.byIcon(Icons.help_outline_rounded),
+              matching: find.byType(IconButton),
+            ),
+          ),
+          const Size(32, 32),
+        );
+        expect(
+          tester.getSize(
+            find.ancestor(
+              of: find.byIcon(Icons.dialpad_rounded),
+              matching: find.byType(IconButton),
+            ),
+          ),
+          const Size(32, 32),
+        );
+
+        // LiveChip ha altezza ottica uniforme da 22 px.
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildTheme(Brightness.dark),
+            home: Scaffold(
+              body: Center(
+                child: LiveChip(
+                  ExtensionLive(
+                    LiveState.ringing,
+                    '306',
+                    DateTime.now().subtract(const Duration(seconds: 12)),
+                  ),
+                  otherName: 'Massimo',
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        expect(tester.getSize(find.byType(LiveChip)).height, 22);
 
         // Toolbar di CallWindow stretta (640 px) con tutti i comandi attivi:
         // nessun overflow RenderFlex.
@@ -375,7 +416,7 @@ void main() {
             accounts: [
               SipAccount(username: '305', password: 'p', domain: '127.0.0.1'),
             ],
-            pbx: [PbxConnectionInfo('a', 'PBX')],
+            pbx: [PbxConnectionInfo('a', 'PBX', realtime: true)],
           ),
         );
         final phone = PhoneController(
@@ -456,9 +497,25 @@ void main() {
           findsOneWidget,
         );
         expect(find.textContaining('Sala Riunioni [144230]'), findsOneWidget);
+        expect(find.text('Eventi PBX'), findsNothing);
+
+        // La cronaca degli eventi PBX vive ora in una voce dedicata della colonna
+        // di sinistra e compare solo quando l'utente la seleziona.
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildTheme(Brightness.dark),
+            home: HomeScreen(phone: phone),
+          ),
+        );
+        await tester.pump();
+        expect(find.text('Eventi PBX'), findsOneWidget);
+        expect(
+          find.textContaining('Chiamata fallita: 305 → 0303581588'),
+          findsNothing,
+        );
 
         await tester.tap(find.text('Eventi PBX'));
-        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
         expect(
           find.textContaining('Chiamata fallita: 305 → 0303581588'),
           findsOneWidget,
@@ -480,6 +537,7 @@ void main() {
           findsNothing,
         );
 
+        await tester.pumpWidget(const SizedBox());
         await Future<void>.delayed(const Duration(milliseconds: 50));
         await phone.shutdown();
         phone.dispose();

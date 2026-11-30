@@ -6,6 +6,12 @@ aggiungi una voce nuova in cima che cita la vecchia. Il campo chiave è
 
 ---
 
+## 2026-11-30 · Sezione `Eventi PBX` separata nella colonna laterale (`IMPLEMENTATO`, `DA VALIDARE` su Windows/PBX reale)
+Aggiorna `2026-11-30 · Eventi real-time estesi, conferenze attive e cronaca eventi PBX`:
+1. **Voce dedicata in sidebar (`home_screen.dart`, `pbx_events_view.dart`, `live_calls_view.dart`):** rimosso il toggle/pannello inline dalla vista `Live`; aggiunta la sezione **Eventi PBX** (`_Section.pbxEvents`, visibile nella colonna di sinistra quando `p.hasLiveCalls`, con badge contatore solo in presenza di avvisi/errori) resa da `PbxEventsView` solo su scelta esplicita dell'utente.
+2. **Navigazione inversa verso Live:** il clic su un evento legato a un interno apre direttamente `Live` evidenziando quell'interno (`onSelectExtension`).
+   - **Da rivedere se:** in profili con monitoraggio frequente risultasse utile aggiungere anche un filtro testuale libero o l'esportazione della cronaca eventi.
+
 ## 2026-11-30 · Ancoraggio finestra Windows, colori presenza distinti e Auto-DND configurabile (`IMPLEMENTATO`, `DA VALIDARE` su Windows/PBX reale)
 1. **Ancoraggio ai bordi su ridimensionamento orizzontale (`zoom.dart`, `theme.dart`, `win32_window.cpp`, `flutter_window.cpp`):** `ZoomKeys` usa `Stack(fit: StackFit.expand)` + `Positioned.fill`; `DrinScaled` usa `SizedBox.expand` + `ColoredBox` di fondo + `LayoutBuilder` calcolando `outer / k` sulle dimensioni reali del viewport; lato Win32, `WM_ERASEBKGND` dipinge il fondo del tema (`DrinColors.ground`) e `WM_SIZE` / `WM_EXITSIZEMOVE` usano `SWP_NOCOPYBITS` + `ForceRedraw()` per eliminare bande nere allargando la finestra in orizzontale.
 2. **Colori presenza (`theme.dart`, `widgets.dart`, `DESIGN.md`):** introdotti `presenceAway` (giallo-arancio `#D97706`/`#FFA940`), `presenceLunch` (teal `#0D9488`/`#2DD4BF`) e `presenceOffWork` (indaco `#5B5FC7`/`#A5A8FF`) distinti tra loro e da `available`/`do_not_disturb`.

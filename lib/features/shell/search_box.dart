@@ -645,15 +645,23 @@ class _SearchBoxState extends State<SearchBox> {
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: _width),
             child: AnimatedContainer(
-              duration: const Duration(milliseconds: 180),
-              curve: Curves.easeOutCubic,
-              padding: const EdgeInsets.fromLTRB(12, 4, 4, 4),
+              duration: DrinMotion.of(context, DrinMotion.fast),
+              curve: DrinMotion.curve,
+              padding: const EdgeInsets.fromLTRB(12, 3, 3, 3),
               decoration: BoxDecoration(
                 color: c.field,
                 border: Border.all(
                   color: _focus.hasFocus ? c.accent : c.border,
                 ),
-                borderRadius: BorderRadius.circular(10),
+                borderRadius: BorderRadius.circular(DrinRadius.row),
+                boxShadow: _focus.hasFocus
+                    ? [
+                        BoxShadow(
+                          color: c.accent.withValues(alpha: 0.14),
+                          blurRadius: 8,
+                        ),
+                      ]
+                    : null,
               ),
               child: LayoutBuilder(
                 builder: (context, constraints) {
@@ -687,6 +695,10 @@ class _SearchBoxState extends State<SearchBox> {
                             },
                             style: mono(c.text, size: 15),
                             decoration: InputDecoration(
+                              isDense: true,
+                              contentPadding: const EdgeInsets.symmetric(
+                                vertical: 7,
+                              ),
                               hintText: tr('Numero, interno o nome'),
                               // Il segnaposto non eredita il monospazio del testo digitato.
                               hintStyle: DrinText.body.copyWith(color: c.muted),
@@ -699,39 +711,44 @@ class _SearchBoxState extends State<SearchBox> {
                         ),
                       ),
                       if (showKeypad) ...[
-                        IconButton(
-                          tooltip: tr('Tastierino'),
-                          style: DrinButtons.iconStyle(
-                            context,
-                            size: DrinButtonSize.md,
-                            backgroundColor: c.keyBtn,
-                            foregroundColor: c.accent,
-                            shrinkWrap: true,
-                          ),
-                          onPressed: _keypad.toggle,
-                          icon: Icon(
-                            Icons.dialpad_rounded,
-                            size: DrinButtons.iconOf(DrinButtonSize.md),
+                        Pressable(
+                          child: IconButton(
+                            tooltip: tr('Tastierino'),
+                            style: DrinButtons.iconStyle(
+                              context,
+                              size: DrinButtonSize.sm,
+                              backgroundColor: c.keyBtn,
+                              foregroundColor: c.accent,
+                              shrinkWrap: true,
+                            ),
+                            onPressed: _keypad.toggle,
+                            icon: Icon(
+                              Icons.dialpad_rounded,
+                              size: DrinButtons.iconOf(DrinButtonSize.sm),
+                            ),
                           ),
                         ),
                         const SizedBox(width: 4),
                       ],
-                      IconButton(
-                        tooltip: tr('Chiama'),
-                        style: DrinButtons.iconStyle(
-                          context,
-                          size: DrinButtonSize.md,
-                          backgroundColor: context.drin.free,
-                          foregroundColor: context.drin.onFree,
-                          disabledBackgroundColor: c.keyBtn,
-                          shrinkWrap: true,
-                        ),
-                        onPressed: p.canDial && _rows > 0
-                            ? () => _activate(_selected)
-                            : null,
-                        icon: Icon(
-                          Icons.call_rounded,
-                          size: DrinButtons.iconOf(DrinButtonSize.md),
+                      Pressable(
+                        enabled: p.canDial && _rows > 0,
+                        child: IconButton(
+                          tooltip: tr('Chiama'),
+                          style: DrinButtons.iconStyle(
+                            context,
+                            size: DrinButtonSize.sm,
+                            backgroundColor: context.drin.free,
+                            foregroundColor: context.drin.onFree,
+                            disabledBackgroundColor: c.keyBtn,
+                            shrinkWrap: true,
+                          ),
+                          onPressed: p.canDial && _rows > 0
+                              ? () => _activate(_selected)
+                              : null,
+                          icon: Icon(
+                            Icons.call_rounded,
+                            size: DrinButtons.iconOf(DrinButtonSize.sm),
+                          ),
                         ),
                       ),
                     ],

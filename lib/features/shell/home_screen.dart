@@ -21,6 +21,7 @@ import '../call/call_window.dart';
 import '../contacts/contacts_view.dart';
 import '../history/history_view.dart';
 import '../live/live_calls_view.dart';
+import '../live/pbx_events_view.dart';
 import '../preferences/preferences_view.dart';
 import '../setup/account_picker.dart';
 import '../setup/setup_wizard.dart';
@@ -43,7 +44,15 @@ class HomeScreen extends StatefulWidget {
   State<HomeScreen> createState() => _HomeScreenState();
 }
 
-enum _Section { extensions, live, contacts, history, voicemail, preferences }
+enum _Section {
+  extensions,
+  live,
+  pbxEvents,
+  contacts,
+  history,
+  voicemail,
+  preferences,
+}
 
 class _HomeScreenState extends State<HomeScreen> {
   _Section _section = _Section.extensions;
@@ -65,14 +74,21 @@ class _HomeScreenState extends State<HomeScreen> {
 
   PhoneController get p => widget.phone;
 
-  /// Sezioni nell'ordine del menu (Ctrl+1…5).
+  /// Sezioni nell'ordine del menu (Ctrl+1…6).
   List<_Section> get _menu => [
     _Section.extensions,
     if (p.hasLiveCalls) _Section.live,
     _Section.contacts,
     _Section.history,
     _Section.voicemail,
+    if (p.hasLiveCalls) _Section.pbxEvents,
   ];
+
+  _Section get _effectiveSection =>
+      (_section == _Section.live || _section == _Section.pbxEvents) &&
+          !p.hasLiveCalls
+      ? _Section.extensions
+      : _section;
 
   void _go(_Section s) {
     // Dal menu o da tastiera: nessuna chiamata da evidenziare.
@@ -415,11 +431,10 @@ class _HomeScreenState extends State<HomeScreen> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           _Sidebar(
-            section: _section == _Section.live && !p.hasLiveCalls
-                ? _Section.extensions
-                : _section,
+            section: _effectiveSection,
             missed: p.missedUnseen,
             voicemailNew: p.voicemailUnseen,
+            pbxAlerts: p.connections.fold(0, (s, x) => s + x.liveAlertCount),
             showLive: p.hasLiveCalls,
             // Conversazioni e squilli in corso su tutti i PBX collegati.
             live: [for (final x in p.connections) ...x.visibleCalls],
@@ -435,23 +450,35 @@ class _HomeScreenState extends State<HomeScreen> {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     _topBar(c),
-                    if (p.engineError != null)
-                      _banner(
-                        c,
-                        tr('Motore SIP non avviato: {e}', {
-                          'e': p.engineError!,
-                        }),
+                    AnimatedSize(
+                      duration: DrinMotion.of(context, DrinMotion.base),
+                      curve: DrinMotion.curve,
+                      alignment: Alignment.topCenter,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (p.engineError != null)
+                            _banner(
+                              c,
+                              tr('Motore SIP non avviato: {e}', {
+                                'e': p.engineError!,
+                              }),
+                            ),
+                          if (p.engineError == null &&
+                              p.settings.account == null)
+                            _banner(
+                              c,
+                              tr('Nessun account SIP configurato.'),
+                              action: (tr('Configura'), _openPreferences),
+                            ),
+                          for (final rem in p.dueReminders)
+                            _reminderBanner(c, p, rem),
+                          for (final w in p.readyBusyCallbacks)
+                            _busyCallbackBanner(c, p, w),
+                        ],
                       ),
-                    if (p.engineError == null && p.settings.account == null)
-                      _banner(
-                        c,
-                        tr('Nessun account SIP configurato.'),
-                        action: (tr('Configura'), _openPreferences),
-                      ),
-                    for (final rem in p.dueReminders)
-                      _reminderBanner(c, p, rem),
-                    for (final w in p.readyBusyCallbacks)
-                      _busyCallbackBanner(c, p, w),
+                    ),
                     Expanded(
                       // Live Calls sparisce senza eventi o nei profili SIP generici.
                       child: LayoutBuilder(
@@ -463,10 +490,7 @@ class _HomeScreenState extends State<HomeScreen> {
                             children: [
                               Expanded(
                                 child: AnimatedSectionSwitch(
-                                  child: switch (_section == _Section.live &&
-                                          !p.hasLiveCalls
-                                      ? _Section.extensions
-                                      : _section) {
+                                  child: switch (_effectiveSection) {
                                     _Section.extensions => _ExtensionsView(
                                       key: const ValueKey('sec_ext'),
                                       phone: p,
@@ -499,6 +523,16 @@ class _HomeScreenState extends State<HomeScreen> {
                                       focus: _liveFocus,
                                       onOpenPreferences: () =>
                                           _openPreferences(5),
+                                    ),
+                                    _Section.pbxEvents => PbxEventsView(
+                                      key: const ValueKey('sec_pbx_events'),
+                                      phone: p,
+                                      onOpenPreferences: () =>
+                                          _openPreferences(5),
+                                      onSelectExtension: (ext) {
+                                        _liveFocus = ext;
+                                        _go(_Section.live);
+                                      },
                                     ),
                                     _Section.preferences => PreferencesView(
                                       key: ValueKey(('sec_prefs', _prefsTab)),
@@ -886,12 +920,12 @@ class _HomeScreenState extends State<HomeScreen> {
                     ? p.autoDndAlertMessage
                     : tr('Non disturbare automatico attivo'),
                 child: Container(
-                  height: 28,
-                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                  height: 36,
+                  padding: const EdgeInsets.symmetric(horizontal: DrinSpace.s3),
                   decoration: BoxDecoration(
                     color: badgeColor.withValues(alpha: 0.14),
                     border: Border.all(color: badgeColor),
-                    borderRadius: BorderRadius.circular(999),
+                    borderRadius: BorderRadius.circular(DrinRadius.pill),
                   ),
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
@@ -937,7 +971,11 @@ class _HomeScreenState extends State<HomeScreen> {
           const SizedBox(width: 6),
           IconButton(
             tooltip: tr('Mini-HUD compatto'),
-            style: DrinButtons.iconStyle(context, size: DrinButtonSize.md),
+            style: DrinButtons.iconStyle(
+              context,
+              size: DrinButtonSize.md,
+              shrinkWrap: true,
+            ),
             onPressed: () => _setMiniHud(true),
             icon: Icon(
               Icons.picture_in_picture_alt_rounded,
@@ -1091,6 +1129,7 @@ class _Sidebar extends StatelessWidget {
     required this.section,
     required this.missed,
     required this.voicemailNew,
+    required this.pbxAlerts,
     required this.showLive,
     required this.live,
     required this.menu,
@@ -1101,6 +1140,7 @@ class _Sidebar extends StatelessWidget {
   final _Section section;
   final int missed;
   final int voicemailNew;
+  final int pbxAlerts;
   final bool showLive;
 
   /// Chiamate in corso sul PBX (badge neutro: è un'informazione, non un avviso).
@@ -1276,6 +1316,15 @@ class _Sidebar extends StatelessWidget {
             of: _Section.voicemail,
             trailing: CountBadge(voicemailNew, alert: true),
           ),
+          if (showLive)
+            item(
+              Icons.timeline_rounded,
+              tr('Eventi PBX'),
+              section == _Section.pbxEvents,
+              () => onSection(_Section.pbxEvents),
+              of: _Section.pbxEvents,
+              trailing: CountBadge(pbxAlerts, alert: true),
+            ),
           const Spacer(),
           if (update != null)
             item(
@@ -1736,7 +1785,16 @@ class _ExtensionsViewState extends State<_ExtensionsView> {
                   ),
                 PopupMenuButton<String>(
                   tooltip: tr('Ordina e raggruppa'),
-                  icon: Icon(Icons.sort_rounded, size: 18, color: c.muted),
+                  style: DrinButtons.iconStyle(
+                    context,
+                    size: DrinButtonSize.sm,
+                    shrinkWrap: true,
+                  ),
+                  icon: Icon(
+                    Icons.sort_rounded,
+                    size: DrinButtons.iconOf(DrinButtonSize.sm),
+                    color: c.muted,
+                  ),
                   position: PopupMenuPosition.under,
                   onSelected: (v) => v == 'byState'
                       ? phone.setViewFlag('ext.byState', !_byState)
@@ -1793,27 +1851,37 @@ class _ExtensionsViewState extends State<_ExtensionsView> {
                     ];
                   },
                 ),
+                const SizedBox(width: DrinSpace.s1),
                 IconButton(
                   tooltip: _compact
                       ? tr('Vista a schede')
                       : tr('Vista a righe'),
-                  visualDensity: VisualDensity.compact,
+                  style: DrinButtons.iconStyle(
+                    context,
+                    size: DrinButtonSize.sm,
+                    shrinkWrap: true,
+                  ),
                   onPressed: () => phone.setViewFlag('ext.rows', !_compact),
                   icon: Icon(
                     _compact
                         ? Icons.grid_view_rounded
                         : Icons.view_list_rounded,
-                    size: 18,
+                    size: DrinButtons.iconOf(DrinButtonSize.sm),
                     color: c.muted,
                   ),
                 ),
+                const SizedBox(width: DrinSpace.s1),
                 IconButton(
                   tooltip: tr('Legenda degli stati'),
-                  visualDensity: VisualDensity.compact,
+                  style: DrinButtons.iconStyle(
+                    context,
+                    size: DrinButtonSize.sm,
+                    shrinkWrap: true,
+                  ),
                   onPressed: () => showStatusLegend(context),
                   icon: Icon(
                     Icons.help_outline_rounded,
-                    size: 18,
+                    size: DrinButtons.iconOf(DrinButtonSize.sm),
                     color: c.muted,
                   ),
                 ),
@@ -1836,9 +1904,15 @@ class _ExtensionsViewState extends State<_ExtensionsView> {
                   ),
                 ),
               // Senza pannello reparti, il filtro Preferiti sta nell'intestazione.
-              if (!_hasGroups(phone))
+              if (!_hasGroups(phone)) ...[
+                const SizedBox(width: DrinSpace.s1),
                 IconButton(
                   tooltip: tr('Preferiti'),
+                  style: DrinButtons.iconStyle(
+                    context,
+                    size: DrinButtonSize.sm,
+                    shrinkWrap: true,
+                  ),
                   isSelected:
                       phone.selectedGroup == PhoneController.favoritesGroup,
                   onPressed: () => phone.selectGroup(
@@ -1846,25 +1920,37 @@ class _ExtensionsViewState extends State<_ExtensionsView> {
                         ? null
                         : PhoneController.favoritesGroup,
                   ),
-                  icon: Icon(Icons.star_border_rounded, color: c.muted),
-                  selectedIcon: Icon(Icons.star_rounded, color: c.brand),
+                  icon: Icon(
+                    Icons.star_border_rounded,
+                    size: DrinButtons.iconOf(DrinButtonSize.sm),
+                    color: c.muted,
+                  ),
+                  selectedIcon: Icon(
+                    Icons.star_rounded,
+                    size: DrinButtons.iconOf(DrinButtonSize.sm),
+                    color: c.brand,
+                  ),
                 ),
+              ],
               // Aggiunta manuale solo nel contesto "Tutti gli interni".
-              if (phone.selectedGroup == null)
+              if (phone.selectedGroup == null) ...[
+                const SizedBox(width: DrinSpace.s1),
                 IconButton.filledTonal(
                   tooltip: tr('Aggiungi interno'),
                   style: DrinButtons.iconStyle(
                     context,
-                    size: DrinButtonSize.md,
+                    size: DrinButtonSize.sm,
                     backgroundColor: c.keyBtn,
                     foregroundColor: c.accent,
+                    shrinkWrap: true,
                   ),
                   onPressed: () => _add(context),
                   icon: Icon(
                     Icons.person_add_alt_1_rounded,
-                    size: DrinButtons.iconOf(DrinButtonSize.md),
+                    size: DrinButtons.iconOf(DrinButtonSize.sm),
                   ),
                 ),
+              ],
             ],
           ),
           const SizedBox(height: 14),
@@ -2026,11 +2112,13 @@ class _ExtensionTileState extends State<_ExtensionTile> {
           stale: w.blfStale,
           presence: w.presence,
           size: w.compact ? 32 : 40,
+          badgeBg: c.card,
           details: w.details,
         ),
         const SizedBox(width: 12),
         Expanded(
           child: Column(
+            mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               if (nameIsNumber(ext.name, ext.number))
@@ -2071,31 +2159,43 @@ class _ExtensionTileState extends State<_ExtensionTile> {
             child: Icon(Icons.push_pin_outlined, size: 14, color: c.muted),
           ),
         if (w.watchingBusy || (w.canWatchBusy && _hover))
-          IconButton(
-            tooltip: w.watchingBusy
-                ? tr('Annulla avviso quando si libera')
-                : tr('Avvisami appena si libera'),
-            visualDensity: VisualDensity.compact,
-            onPressed: w.onToggleBusyWatch,
-            icon: Icon(
-              w.watchingBusy
-                  ? Icons.notifications_active_rounded
-                  : Icons.notifications_none_rounded,
-              size: 19,
-              color: w.watchingBusy ? c.primary : c.muted,
+          FadeIn(
+            child: IconButton(
+              tooltip: w.watchingBusy
+                  ? tr('Annulla avviso quando si libera')
+                  : tr('Avvisami appena si libera'),
+              style: DrinButtons.iconStyle(
+                context,
+                size: DrinButtonSize.xs,
+                shrinkWrap: true,
+              ),
+              onPressed: w.onToggleBusyWatch,
+              icon: Icon(
+                w.watchingBusy
+                    ? Icons.notifications_active_rounded
+                    : Icons.notifications_none_rounded,
+                size: 16,
+                color: w.watchingBusy ? c.primary : c.muted,
+              ),
             ),
           ),
         if (favorite || _hover)
-          IconButton(
-            tooltip: favorite
-                ? tr('Togli dai preferiti')
-                : tr('Aggiungi ai preferiti'),
-            visualDensity: VisualDensity.compact,
-            onPressed: onFavorite,
-            icon: Icon(
-              favorite ? Icons.star_rounded : Icons.star_border_rounded,
-              size: 20,
-              color: favorite ? c.brand : c.muted,
+          FadeIn(
+            child: IconButton(
+              tooltip: favorite
+                  ? tr('Togli dai preferiti')
+                  : tr('Aggiungi ai preferiti'),
+              style: DrinButtons.iconStyle(
+                context,
+                size: DrinButtonSize.xs,
+                shrinkWrap: true,
+              ),
+              onPressed: onFavorite,
+              icon: Icon(
+                favorite ? Icons.star_rounded : Icons.star_border_rounded,
+                size: 16,
+                color: favorite ? c.brand : c.muted,
+              ),
             ),
           ),
       ],
@@ -2103,13 +2203,22 @@ class _ExtensionTileState extends State<_ExtensionTile> {
     return MouseRegion(
       onEnter: (_) => setState(() => _hover = true),
       onExit: (_) => setState(() => _hover = false),
-      child: Material(
-        color: c.card,
-        shape: RoundedRectangleBorder(
-          side: BorderSide(color: c.border),
+      child: AnimatedContainer(
+        duration: DrinMotion.of(context, DrinMotion.fast),
+        curve: DrinMotion.curve,
+        decoration: BoxDecoration(
+          color: _hover
+              ? Color.alphaBlend(c.primary.withValues(alpha: 0.04), c.card)
+              : c.card,
+          border: Border.all(
+            color: _hover ? c.primary.withValues(alpha: 0.45) : c.border,
+          ),
           borderRadius: BorderRadius.circular(12),
         ),
-        child: InkWell(
+        child: Material(
+          type: MaterialType.transparency,
+          borderRadius: BorderRadius.circular(12),
+          child: InkWell(
           borderRadius: BorderRadius.circular(12),
           // Doppio clic sulla scheda = chiama, come nei softphone desktop.
           onDoubleTap: canDial && callable ? onCall : null,
@@ -2170,8 +2279,8 @@ class _ExtensionTileState extends State<_ExtensionTile> {
               final actionGap = DrinButtons.gapOf(actionSize);
               return Padding(
                 padding: w.compact
-                    ? const EdgeInsets.fromLTRB(10, 0, 6, 0)
-                    : const EdgeInsets.fromLTRB(12, 10, 8, 10),
+                    ? const EdgeInsets.symmetric(horizontal: 10)
+                    : const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                 child: Flex(
                   direction: w.compact ? Axis.horizontal : Axis.vertical,
                   crossAxisAlignment: w.compact
@@ -2189,14 +2298,16 @@ class _ExtensionTileState extends State<_ExtensionTile> {
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         if (w.onPickup != null) ...[
-                          CallIconButton(
-                            size: actionSize,
-                            shrinkWrap: w.compact,
-                            icon: Icons.phone_in_talk_rounded,
-                            backgroundColor: c.squillo,
-                            foregroundColor: c.onSquillo,
-                            tooltip: tr('Rispondi per {n}', {'n': ext.number}),
-                            onPressed: w.onPickup,
+                          FadeIn(
+                            child: CallIconButton(
+                              size: actionSize,
+                              shrinkWrap: w.compact,
+                              icon: Icons.phone_in_talk_rounded,
+                              backgroundColor: c.squillo,
+                              foregroundColor: c.onSquillo,
+                              tooltip: tr('Rispondi per {n}', {'n': ext.number}),
+                              onPressed: w.onPickup,
+                            ),
                           ),
                           SizedBox(width: actionGap),
                         ],
@@ -2231,7 +2342,8 @@ class _ExtensionTileState extends State<_ExtensionTile> {
           ),
         ),
       ),
-    );
+    ),
+  );
   }
 }
 
