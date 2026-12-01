@@ -191,6 +191,14 @@ abstract final class DrinText {
     28,
     600,
   ).copyWith(fontFeatures: const [FontFeature.tabularFigures()]);
+
+  /// Tastiera del telefono: numero composto e cifre dei tasti.
+  static final numberDisplay = _s(
+    numbers,
+    30,
+    36,
+    500,
+  ).copyWith(fontFeatures: const [FontFeature.tabularFigures()]);
 }
 
 /// Griglia da 4 (DESIGN.md §3).

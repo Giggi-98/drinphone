@@ -282,18 +282,18 @@ class _ContactsViewState extends State<ContactsView> {
       ),
     ];
 
-    return Container(
-      margin: EdgeInsets.all(narrow ? 10 : 16),
-      padding: EdgeInsets.all(narrow ? 12 : 16),
-      decoration: BoxDecoration(
-        color: c.surface,
-        border: Border.all(color: c.line),
-        borderRadius: BorderRadius.circular(DrinRadius.panel),
-      ),
-      child: Column(
+    final phoneLayout = isPhoneLayout(context);
+    final body = Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (narrow) ...[
+          // Telefono: il titolo è nella barra in alto (DESIGN.md §7).
+          if (phoneLayout) ...[
+            Row(children: [Expanded(child: filterField), ...actions]),
+            if (bookPills != null) ...[
+              const SizedBox(height: 8),
+              bookPills,
+            ],
+          ] else if (narrow) ...[
             Row(
               children: [
                 Flexible(
@@ -535,7 +535,17 @@ class _ContactsViewState extends State<ContactsView> {
             ],
           ),
         ],
+      );
+    if (phoneLayout) return SectionFrame(child: body);
+    return Container(
+      margin: EdgeInsets.all(narrow ? 10 : 16),
+      padding: EdgeInsets.all(narrow ? 12 : 16),
+      decoration: BoxDecoration(
+        color: c.surface,
+        border: Border.all(color: c.line),
+        borderRadius: BorderRadius.circular(DrinRadius.panel),
       ),
+      child: body,
     );
   }
 }

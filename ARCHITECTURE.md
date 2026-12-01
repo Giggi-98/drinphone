@@ -41,6 +41,7 @@ lib/core/platform/mic_busy_monitor.dart rilevamento microfono in uso da altre ap
 lib/core/platform/screen_pop.dart   Screen Pop HTTP/HTTPS (ShellExecuteW Windows + channel `drinphone/platform` Android)
 lib/core/security/settings_store.dart  impostazioni JSON + password in storage sicuro
 lib/features/shell/home_screen.dart barra sezioni, barra composizione, tasto BLF, griglia interni
+lib/features/shell/mobile_shell.dart struttura telefono < 600 px: `MobileScaffold` (barra in basso con etichette, avatar account), foglio account, `MobileDialer` (tastiera)
 lib/features/shell/function_keys_panel.dart pannello laterale/modale Tasti funzione / BLF (BLF interni/trunk/*8XX/*9XX, impegno linea, chiamate rapide, DTMF, parcheggio, pickup, DND, code)
 lib/features/call/                  pannello chiamata, tastierino (anche DTMF)
 lib/features/account/               editor account SIP, pannello connessioni PBX
@@ -76,7 +77,12 @@ spikes/f0a/                         spike F0-A (non prodotto)
   `CAMERA`/`BLUETOOTH_CONNECT`/`POST_NOTIFICATIONS` richiesti su `dial`/`answer`, snapshot sincrono
   dispositivi/codec e riuso di `DialogInfoTracker` lato Dart per BLF. Durante squillo o
   chiamata attiva avvia `CallForegroundService` (`exported="false"`, `phoneCall|microphone`)
-  con notifica persistente (`Rispondi`/`Rifiuta`/`Riaggancia`) e commutazione vivavoce (`setSpeaker`). Video
+  con notifica persistente (`Rifiuta`/`Riaggancia` al servizio; `Rispondi` apre `MainActivity`
+  con `ACTION_ANSWER`, niente trampolino, e chiede solo `RECORD_AUDIO`; schermata di blocco
+  `VISIBILITY_PRIVATE`) e commutazione vivavoce (`setSpeaker`). Log liblinphone a `Warning`
+  senza debug (niente SDP/chiavi SRTP nel log). Indietro sulla schermata principale porta
+  l'app in background (`MainActivity.finish` → `moveTaskToBack`): chiudere l'Activity
+  fermerebbe il Core (il Core vive ancora con l'Activity). Video
   renderizzato Android tramite `PlatformView` (`AndroidVideoViewFactory`: `TextureView`
   remoto + `CaptureTextureView` anteprima). Wake-up FCM ad app terminata (`F4`) e `Telecom`
   `ConnectionService` non ancora implementati.

@@ -91,14 +91,20 @@ class _VoicemailViewState extends State<VoicemailView> {
     }
 
     final narrow = MediaQuery.sizeOf(context).width < 600;
+    // Telefono: a tutta pagina, titolo nella barra in alto (DESIGN.md §7).
+    final phoneLayout = isPhoneLayout(context);
     return Container(
-      margin: EdgeInsets.all(narrow ? DrinSpace.s2 : DrinSpace.s4),
-      padding: EdgeInsets.all(narrow ? DrinSpace.s3 : DrinSpace.s5),
-      decoration: BoxDecoration(
-        color: c.surface,
-        border: Border.all(color: c.line),
-        borderRadius: BorderRadius.circular(DrinRadius.panel),
+      margin: EdgeInsets.all(
+        phoneLayout ? 0 : (narrow ? DrinSpace.s2 : DrinSpace.s4),
       ),
+      padding: EdgeInsets.all(narrow ? DrinSpace.s4 : DrinSpace.s5),
+      decoration: phoneLayout
+          ? null
+          : BoxDecoration(
+              color: c.surface,
+              border: Border.all(color: c.line),
+              borderRadius: BorderRadius.circular(DrinRadius.panel),
+            ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -110,10 +116,11 @@ class _VoicemailViewState extends State<VoicemailView> {
               spacing: DrinSpace.s3,
               runSpacing: DrinSpace.s2,
               children: [
-                Text(
-                  tr('Casella vocale'),
-                  style: DrinText.title.copyWith(color: c.ink),
-                ),
+                if (!phoneLayout)
+                  Text(
+                    tr('Casella vocale'),
+                    style: DrinText.title.copyWith(color: c.ink),
+                  ),
                 FilledButton.icon(
                   onPressed: phone.canDial ? phone.callVoicemail : null,
                   icon: const Icon(Icons.call_rounded, size: 18),

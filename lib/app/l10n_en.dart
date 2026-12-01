@@ -1113,4 +1113,13 @@ const en = <String, String>{
   'rete locale': 'local network',
   'DrinPhone Desktop collegato su questo interno ({s})':
       'DrinPhone Desktop connected on this extension ({s})',
+  // Telefono (DESIGN.md §7).
+  'Nascondi tastiera': 'Hide keypad',
+  'Disattiva video': 'Turn off video',
+  'Segreteria': 'Voicemail',
+  'Tema': 'Theme',
+  'Sistema': 'System',
+  'Chiaro': 'Light',
+  'Scuro': 'Dark',
+  'Cancella': 'Delete',
 };

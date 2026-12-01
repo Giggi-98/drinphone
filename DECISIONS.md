@@ -6,6 +6,20 @@ aggiungi una voce nuova in cima che cita la vecchia. Il campo chiave è
 
 ---
 
+## 2026-12-01 (bis) · Struttura telefono dedicata (`MobileScaffold`) al posto del desktop ridotto (`IMPLEMENTATO`, fotografato a 360×780 nei due temi con `test/mobile_screens_capture_test.dart`; su telefono reale e PBX `DA VALIDARE`)
+Ribalta in parte la voce 2026-12-01 "Layout mobile responsive `< 600 px`": il desktop compresso (menu a scomparsa + barra in basso senza etichette + ricerca/BLF in testa + pannelli bordati dentro la pagina) su telefono si leggeva come una pagina web rimpicciolita e mancava la cosa principale di un telefono, la tastiera.
+1. **Barra in basso** con cinque voci sempre etichettate (Interni, Recenti, **Tastiera**, Rubrica, Segreteria); account, presenza, BLF, Chiamate in corso, Eventi PBX, Preferenze, tema e lingua nel **foglio dall'avatar** in alto. Preferenze/Live/Eventi sono pagine secondarie con freccia indietro (tasto Indietro di sistema gestito con `PopScope`), non rotte del `Navigator`: così la chiamata (`CallWindow`) resta sempre sopra a tutto.
+2. **Chiamata a schermo intero** su telefono: in arrivo (Rifiuta/Rispondi in basso, 72) e in corso (griglia 3 × 2 + "Altro" in foglio, Termina al centro); la tastiera DTMF prende il posto della griglia.
+3. **Sezioni a tutta pagina** (`SectionFrame`, `isPhoneLayout`), Interni sempre a righe, `CallTable` a due livelli sotto 480 px. Desktop e tablet invariati.
+   - **Scartato:** pacchetto `flutter_adaptive_scaffold` / `go_router` (dipendenze nuove per 5 voci e 3 pagine secondarie); colore dinamico Material You (il marchio "Squillo" ha colori di stato con significato fisso, DESIGN.md §1).
+   - **Scartato:** le pagine secondarie come rotte (`Navigator.push`): la chiamata in arrivo resterebbe sotto la rotta.
+   - **Da rivedere se:** le sezioni diventano più di cinque (allora "Altro" in barra) o si aggiunge un tablet dedicato (binario di icone 600–1023 di DESIGN.md §7).
+
+## 2026-12-01 (bis) · Android: "Rispondi" dalla notifica apre l'app, Indietro non chiude il Core (`IMPLEMENTATO`, compilato; su Android 12–15 reale `DA VALIDARE`)
+Correzioni dalla revisione del codice Android (`docs/sicurezza/2026-12-01-android-revisione-mobile.md`): "Rispondi" era un trampolino servizio → `startActivity` (bloccato da Android 12) e aspettava anche i permessi Bluetooth/notifiche; ora è un `PendingIntent.getActivity` gestito da `MainActivity` e basta `RECORD_AUDIO`. Il tipo `microphone` del servizio in background su Android 14 lanciava `SecurityException`: ora si ripiega su `phoneCall`. Indietro sulla schermata principale porta l'app in background invece di distruggere l'Activity (che ferma il Core e fa cadere registrazione e chiamata).
+   - **Scartato (per ora):** spostare il `Core` in un servizio/`Application` — è il lavoro di F4 (push + `ConnectionService`), non una correzione.
+   - **Da rivedere se:** si fa F4: il Core passa al servizio e `finish()` torna normale.
+
 ## 2026-12-01 · Android Video (`PlatformView`), Vivavoce, ScreenPop manuale e rilevamento `DrinPhone Desktop` (`IMPLEMENTATO`, testato su unit/widget test ed emulatore; chiamata video reale e peer desktop su rete reale `DA VALIDARE`)
 Completa le funzioni foreground Android e il rilevamento di istanze `DrinPhone Desktop` registrate sullo stesso interno e server SIP:
 1. **ScreenPop su mobile (`phone_controller.dart`, `preferences_view.dart`):** disattivato l'auto-popup `crmAutoOpen` su Android per non coprire la schermata di risposta all'arrivo della chiamata, mantenendo il pulsante manuale `Apri CRM`.

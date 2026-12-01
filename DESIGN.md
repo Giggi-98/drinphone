@@ -67,9 +67,10 @@ Font inclusi nell'app (`assets/fonts/`, OFL): identici su ogni piattaforma.
 | `label` | Onest | 12 / 16 | 600 | pulsanti piccoli, chip, badge |
 | `number` | Red Hat Mono | 13 / 18 | 500 | interni e numeri nelle righe (cifre tabulari) |
 | `numberLarge` | Red Hat Mono | 22 / 28 | 600 | numero in composizione, interno di chi chiama |
+| `numberDisplay` | Red Hat Mono | 30 / 36 | 500 | tastiera del telefono: numero composto e cifre dei tasti |
 
 Regole:
-- Solo questi otto stili; niente `fontSize` scritto nei widget.
+- Solo questi nove stili; niente `fontSize` scritto nei widget.
 - Bricolage solo per `display` e `title`: è la voce del marchio, va dosata.
 - Numeri (interni, telefoni, durate) sempre in `number`/`numberLarge`.
 - Niente maiuscolo spaziato per le etichette, niente parola evidenziata in un
@@ -235,6 +236,59 @@ Regole:
 Barra laterale su desktop (≥ 1024), binario di icone su tablet (600–1023),
 barra in basso su telefono (< 600). Stessi token in tutte; la chiamata in
 corso su telefono occupa lo schermo intero.
+
+**Telefono (< 600, `MobileScaffold`).** Struttura da app telefono, non il
+desktop rimpicciolito:
+- **Barra in basso** (Material `NavigationBar`, alta 68, fondo `surface`,
+  bordo `line` sopra): cinque voci **sempre con etichetta** — Interni,
+  Recenti, Tastiera, Rubrica, Segreteria; icona piena `primary` sulla voce
+  scelta, contorno `muted` sulle altre, indicatore `primary` al 14 %; badge
+  non letti in `busy` (Recenti, Segreteria).
+- **Pagina** su `surface` (niente pannelli dentro la pagina).
+- **Barra in alto** (56, fondo `surface`, nessun bordo): titolo della
+  sezione in `title` a sinistra (s4 dal bordo); a destra le spie (Auto-DND,
+  DrinPhone Desktop) come sole icone e l'**avatar dell'account** (36, anello
+  = registrazione: `free` registrato, `away` in corso, `busy` errore, nessuno
+  se non registrato; simbolo = presenza). Le pagine secondarie (Preferenze,
+  Chiamate in corso, Eventi PBX) hanno la freccia indietro al posto della
+  barra in basso; il tasto Indietro di sistema torna alla sezione di prima.
+- **Foglio dell'account** (bottom sheet, raggio `sheet` in alto, maniglia):
+  intestazione con avatar 48, nome `heading`, interno e dominio in `number`
+  `muted`, pillola di registrazione; presenza come pillole da toccare (stesso
+  colore e simbolo di §4); righe da 52 (icona `muted`, testo `body`): Tasti
+  funzione / BLF, Chiamate in corso, Eventi PBX, Preferenze, Rinomina; tema e
+  lingua come `SegmentedButton`; "Esci" in `busyText` in fondo.
+- **Sezioni a tutta pagina**: niente pannello bordato dentro la pagina; il
+  titolo è nella barra in alto, i filtri restano sotto in una riga che
+  scorre; margini laterali s4. Interni sempre a righe (niente schede).
+  Recenti e CDR (`CallTable` sotto 480 px): niente intestazioni, righe da 76
+  su due livelli — contatto sopra, "Oggi 14:57" in `number` `muted`, esito
+  e tipo sotto; Richiama a destra.
+- **Dopo la chiamata**: striscia sottile sopra la barra in basso (nome,
+  "Aggiungi nota", Chiudi); la scheda completa (etichette, nota,
+  promemoria) si apre in un foglio.
+- **Tastiera**: numero composto in `numberDisplay` centrato (tocco lungo =
+  incolla), sopra fino a tre suggerimenti (interni e rubrica) in righe da
+  52; tasti rotondi da 72 a fondo `raised` con bordo `line`, cifra in
+  `numberDisplay`, lettere in `label` `muted`; sotto, Chiama `free`/`onFree`
+  da 64 al centro e Cancella a destra (tocco lungo = svuota). Tocco lungo su
+  0 = "+". Chiama a numero vuoto richiama l'ultimo numero composto.
+- **Chiamata in arrivo** a schermo intero su `ground`: "Chiamata in arrivo"
+  in `label` `muted`, avatar che squilla (§6), nome in `display`, numero in
+  `numberLarge`; in basso Rifiuta (`busy`) a sinistra e Rispondi (`free`) a
+  destra da 72, Rispondi in video in mezzo se c'è.
+- **In chiamata** a schermo intero: in alto Riduci (freccia giù) e le spie
+  (qualità, codec, REC, conferenza); al centro avatar 112, nome `display`,
+  numero `numberLarge`, durata in pillola; sotto una griglia 3 × 2 di tasti
+  da 64 con etichetta (Muto, Tastiera, Vivavoce se c'è, Attesa,
+  Trasferisci — o Completa durante la consultazione —, Altro) e Termina
+  `busy` da 72 al centro in basso. "Altro" apre un foglio con le
+  azioni restanti (Nuova chiamata, Aggiungi partecipante, Unisci, Registra,
+  Video, Note, Qualità rete, Apri CRM). La tastiera DTMF usa gli stessi
+  tasti rotondi della Tastiera (64) con nome e durata sopra e "Nascondi
+  tastiera"; trasferimento, note e qualità prendono il posto dell'avatar
+  con un titolo e Chiudi. Con un pannello aperto la griglia sparisce e
+  resta solo Termina. Riduci porta a una pillola sopra la barra in basso.
 
 Su desktop l'interfaccia è in scala con la finestra (`DrinScale`): fattore
 `larghezza / 1366`, tra 0,9 e 1,3, applicato a tutto (testo, icone, spazi,

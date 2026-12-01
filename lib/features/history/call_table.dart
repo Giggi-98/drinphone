@@ -93,6 +93,10 @@ class CallTable extends StatelessWidget {
 
   static const rowHeight = 52.0;
 
+  /// Telefono (sotto [stackBelow] px): niente colonne, ogni riga su due
+  /// righe — la prima colonna a quota (il contatto) sopra, le altre sotto.
+  static const stackBelow = 480.0, stackedRowHeight = 76.0;
+
   @override
   Widget build(BuildContext context) {
     final c = context.drin;
@@ -102,15 +106,48 @@ class CallTable extends StatelessWidget {
           for (var i = 0; i < columns.length; i++)
             if (box.maxWidth >= columns[i].hideBelow) i,
         ];
-        Widget line(List<Widget> cells) => Row(
-          children: [
-            for (final i in shown) _cell(columns[i], cells[i]),
-            const SizedBox(width: 48),
-          ],
-        );
+        final stacked = box.maxWidth < stackBelow;
+        final lead = columns.indexWhere((col) => col.flex > 0);
+        Widget line(List<Widget> cells) => stacked && lead >= 0
+            ? Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        cells[lead],
+                        const SizedBox(height: DrinSpace.s1),
+                        Row(
+                          children: [
+                            for (final i in shown)
+                              if (i != lead)
+                                Flexible(
+                                  child: Padding(
+                                    padding: const EdgeInsets.only(
+                                      right: DrinSpace.s3,
+                                    ),
+                                    child: cells[i],
+                                  ),
+                                ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 48),
+                ],
+              )
+            : Row(
+                children: [
+                  for (final i in shown) _cell(columns[i], cells[i]),
+                  const SizedBox(width: 48),
+                ],
+              );
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            if (!stacked)
             Container(
               height: 36,
               padding: const EdgeInsets.only(left: DrinSpace.s3),
@@ -133,7 +170,11 @@ class CallTable extends StatelessWidget {
                       )
                     : Column(
                         children: [
-                          _HoverRow(row: rows[i], child: line(rows[i].cells)),
+                          _HoverRow(
+                            row: rows[i],
+                            height: stacked ? stackedRowHeight : rowHeight,
+                            child: line(rows[i].cells),
+                          ),
                           if (i < rows.length - 1 &&
                               rows[i + 1].section == null)
                             Divider(height: 1, thickness: 1, color: c.line),
@@ -201,9 +242,14 @@ class CallTable extends StatelessWidget {
 }
 
 class _HoverRow extends StatefulWidget {
-  const _HoverRow({required this.row, required this.child});
+  const _HoverRow({
+    required this.row,
+    required this.child,
+    this.height = CallTable.rowHeight,
+  });
   final CallRow row;
   final Widget child;
+  final double height;
 
   @override
   State<_HoverRow> createState() => _HoverRowState();
@@ -240,7 +286,7 @@ class _HoverRowState extends State<_HoverRow> {
         child: AnimatedContainer(
           duration: fast,
           curve: DrinMotion.curve,
-          height: CallTable.rowHeight,
+          height: widget.height,
           padding: const EdgeInsets.only(left: DrinSpace.s3),
           decoration: BoxDecoration(
             color: _hover ? c.raised : c.raised.withValues(alpha: 0),
@@ -452,6 +498,15 @@ class WhenCell extends StatelessWidget {
       1 => tr('Ieri'),
       _ => '${_two(t.day)}/${_two(t.month)}/${t.year}',
     };
+    // Telefono (righe su due livelli): giorno e ora su una riga sola.
+    if (MediaQuery.sizeOf(context).width < CallTable.stackBelow) {
+      return Text(
+        '$day ${_two(t.hour)}:${_two(t.minute)}',
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: DrinText.number.copyWith(color: c.muted),
+      );
+    }
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,

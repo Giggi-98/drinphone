@@ -482,12 +482,16 @@ class LinphoneSipBridge(
                 "setCallVideo" -> {
                     val id = (call.argument<Number>("id"))?.toLong() ?: 0L
                     val on = call.argument<Boolean>("on") ?: false
-                    val c = calls[id]
-                    val p = c?.let { core?.createCallParams(it) }
-                    if (c != null && p != null) {
-                        p.isVideoEnabled = on
-                        c.update(p)
+                    val apply = { allowed: Boolean ->
+                        val c = calls[id]
+                        val p = c?.let { core?.createCallParams(it) }
+                        if (c != null && p != null) {
+                            p.isVideoEnabled = on && allowed
+                            c.update(p)
+                        }
                     }
+                    // Video acceso a chiamata in corso: serve la fotocamera.
+                    if (on) ensureCameraPermission { apply(it) } else apply(true)
                     result.success(null)
                 }
                 "watchDialogs" -> handleWatchDialogs(call, result)
@@ -499,6 +503,8 @@ class LinphoneSipBridge(
     }
 
     private fun handleStart(call: MethodCall, result: MethodChannel.Result) {
+        // Anche dopo uno stop/start: dispose() stacca i pulsanti della notifica.
+        CallForegroundService.actionListener = this
         if (core != null) {
             result.success(core!!.version)
             return
@@ -511,7 +517,10 @@ class LinphoneSipBridge(
 
         val factory = Factory.instance()
         val logging = factory.loggingService
-        logging.setLogLevel(if (debug) LogLevel.Debug else LogLevel.Message)
+        // Senza debug solo avvisi ed errori: a livello Message belle-sip scrive
+        // ogni messaggio SIP intero, compresi gli SDP con le chiavi SRTP
+        // (a=crypto … inline:) e gli header Authorization (CLAUDE.md §9).
+        logging.setLogLevel(if (debug) LogLevel.Debug else LogLevel.Warning)
         logging.setLogFile(logDir, "linphone.log", 10 * 1024 * 1024)
         factory.setDataDir(dataDir)
 
@@ -554,6 +563,31 @@ class LinphoneSipBridge(
         if (previewVideoView === view) previewVideoView = null
         val c = core ?: return
         if (c.nativePreviewWindowId === view) c.nativePreviewWindowId = null
+    }
+
+    private fun ensureMicPermission(onReady: (Boolean) -> Unit) {
+        val granted = ContextCompat.checkSelfPermission(
+            activity,
+            Manifest.permission.RECORD_AUDIO,
+        ) == PackageManager.PERMISSION_GRANTED
+        if (granted) {
+            onReady(true)
+            return
+        }
+        pendingPermissionAction?.invoke(false)
+        pendingPermissionAction = { _ ->
+            onReady(
+                ContextCompat.checkSelfPermission(
+                    activity,
+                    Manifest.permission.RECORD_AUDIO,
+                ) == PackageManager.PERMISSION_GRANTED,
+            )
+        }
+        ActivityCompat.requestPermissions(
+            activity,
+            arrayOf(Manifest.permission.RECORD_AUDIO),
+            REQ_CALL_PERMISSIONS,
+        )
     }
 
     private fun ensureCameraPermission(onReady: (Boolean) -> Unit) {
@@ -1180,21 +1214,22 @@ class LinphoneSipBridge(
                 subtitle,
                 incoming,
             )
-        } catch (_: Throwable) {}
+        } catch (e: Throwable) {
+            // Es. ForegroundServiceStartNotAllowedException con l'app in
+            // background (Android 12+): serve il push (F4). Solo il tipo.
+            android.util.Log.w("DrinPhone", "servizio chiamata non avviato: ${e.javaClass.simpleName}")
+        }
     }
 
     override fun onNotificationAnswer(callId: Long) {
         mainHandler.post {
             val c = core ?: return@post
             val targetCall = calls[callId] ?: return@post
-            val open = Intent(activity, MainActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or
-                    Intent.FLAG_ACTIVITY_SINGLE_TOP or
-                    Intent.FLAG_ACTIVITY_CLEAR_TOP
-            }
-            activity.startActivity(open)
-            ensureCallPermissions(video = false) { hasMic ->
-                if (!hasMic) return@ensureCallPermissions
+            // Arriva da MainActivity (la notifica apre l'app: niente
+            // trampolino, vietato da Android 12). Per rispondere basta il
+            // microfono; Bluetooth e notifiche non devono bloccare lo squillo.
+            ensureMicPermission { hasMic ->
+                if (!hasMic) return@ensureMicPermission
                 val params = c.createCallParams(targetCall)
                 if (params == null) {
                     targetCall.accept()
@@ -1229,6 +1264,9 @@ class LinphoneSipBridge(
         }
         accounts.clear()
         accountHosts.clear()
+        accountAors.clear()
+        accountRegisterable.clear()
+        regUnsupported.clear()
         calls.clear()
         callDirections.clear()
         core?.let {

@@ -80,6 +80,42 @@ const presenceStatuses = [
       _ => null,
     };
 
+/// Struttura da telefono (DESIGN.md §7): sotto i 600 px logici.
+bool isPhoneLayout(BuildContext context) => MediaQuery.sizeOf(context).width < 600;
+
+/// Riquadro di una sezione: pannello bordato su desktop e tablet; sul
+/// telefono la sezione occupa la pagina (il titolo sta nella barra in alto).
+class SectionFrame extends StatelessWidget {
+  const SectionFrame({super.key, required this.child});
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.drin;
+    if (isPhoneLayout(context)) {
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(
+          DrinSpace.s4,
+          DrinSpace.s2,
+          DrinSpace.s4,
+          0,
+        ),
+        child: child,
+      );
+    }
+    return Container(
+      margin: const EdgeInsets.all(DrinSpace.s4),
+      padding: const EdgeInsets.all(DrinSpace.s4),
+      decoration: BoxDecoration(
+        color: c.surface,
+        border: Border.all(color: c.line),
+        borderRadius: BorderRadius.circular(DrinRadius.panel),
+      ),
+      child: child,
+    );
+  }
+}
+
 /// Avatar con anello = stato linea e simbolo in basso a destra = presenza.
 class StatusAvatar extends StatelessWidget {
   const StatusAvatar({

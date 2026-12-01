@@ -18,6 +18,30 @@ class MainActivity : FlutterActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         pendingCallLink = extractCallLink(intent)
+        handleAnswer(intent)
+    }
+
+    /** "Rispondi" dalla notifica: l'app è in primo piano, si risponde qui. */
+    private fun handleAnswer(intent: Intent?): Boolean {
+        if (intent?.action != CallForegroundService.ACTION_ANSWER) return false
+        val id = intent.getLongExtra(CallForegroundService.EXTRA_CALL_ID, 0L)
+        sipBridge?.onNotificationAnswer(id)
+        // Consumata: una rotazione non deve rispondere di nuovo.
+        intent.action = null
+        return true
+    }
+
+    /**
+     * Indietro sulla schermata principale: l'app va in background invece di
+     * chiudersi. Chiudere l'Activity ferma il Core SIP (dispose), quindi la
+     * registrazione e le chiamate in corso.
+     */
+    override fun finish() {
+        if (sipBridge != null && !isChangingConfigurations) {
+            moveTaskToBack(true)
+            return
+        }
+        super.finish()
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -57,6 +81,7 @@ class MainActivity : FlutterActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        if (handleAnswer(intent)) return
         val link = extractCallLink(intent) ?: return
         val channel = instanceChannel
         if (channel != null) {

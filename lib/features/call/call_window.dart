@@ -8,6 +8,7 @@ import '../../app/phone_controller.dart';
 import '../../app/theme.dart';
 import '../../app/zoom.dart' show lastPress;
 import '../../core/sip/sip_engine.dart';
+import '../shell/mobile_shell.dart' show DialKey, dialKeys;
 import '../shell/widgets.dart';
 import 'keypad.dart';
 import 'native_video_view.dart';
@@ -204,31 +205,24 @@ class _CallWindowState extends State<CallWindow> {
   Widget _content(CallEvent call) {
     final phoneLayout = MediaQuery.sizeOf(context).width < 600;
     if (call.phase == CallPhase.incoming) {
-      if (phoneLayout) {
-        return Positioned(
-          left: 12,
-          right: 12,
-          bottom: 12,
-          child: SafeArea(
-            top: false,
-            child: _incoming(call, phoneLayout: true),
-          ),
-        );
-      }
+      // Telefono: schermo intero, come l'app telefono (DESIGN.md §7).
+      if (phoneLayout) return Positioned.fill(child: _incomingPhone(call));
       return Positioned(right: 24, bottom: 24, child: _incoming(call));
     }
     if (_mode == _Mode.mini) {
       if (phoneLayout) {
+        // Sopra la barra in basso (68), che resta usabile.
         return Positioned(
-          left: 12,
-          right: 12,
-          bottom: 12,
-          child: SafeArea(top: false, child: _mini(call)),
+          left: DrinSpace.s3,
+          right: DrinSpace.s3,
+          bottom: 68 + DrinSpace.s3 + MediaQuery.paddingOf(context).bottom,
+          child: _mini(call),
         );
       }
       return Positioned(right: 24, bottom: 24, child: _mini(call));
     }
-    final full = _mode == _Mode.full || phoneLayout;
+    if (phoneLayout) return Positioned.fill(child: _phoneWindow(call));
+    final full = _mode == _Mode.full;
     return Positioned.fill(
       child: DecoratedBox(
         decoration: BoxDecoration(
@@ -245,13 +239,7 @@ class _CallWindowState extends State<CallWindow> {
                 constraints: full
                     ? const BoxConstraints.expand()
                     : const BoxConstraints(maxWidth: 1080, maxHeight: 720),
-                child: SafeArea(
-                  top: phoneLayout,
-                  bottom: phoneLayout,
-                  left: false,
-                  right: false,
-                  child: _window(call, full, phoneLayout: phoneLayout),
-                ),
+                child: _window(call, full),
               ),
             ),
           ),
@@ -262,7 +250,7 @@ class _CallWindowState extends State<CallWindow> {
 
   // ------------------------------------------------------------- in arrivo
 
-  Widget _incoming(CallEvent call, {bool phoneLayout = false}) {
+  Widget _incoming(CallEvent call) {
     final c = context.drin;
     final name = _nameOf(call);
     final showPreview = call.earlyMedia && call.video && p.videoEnabled;
@@ -276,7 +264,7 @@ class _CallWindowState extends State<CallWindow> {
         shadowColor: Colors.black54,
         borderRadius: BorderRadius.circular(DrinRadius.sheet),
         child: Container(
-          width: phoneLayout ? double.infinity : (showPreview ? 420 : 380),
+          width: showPreview ? 420 : 380,
           padding: const EdgeInsets.fromLTRB(
             DrinSpace.s5,
             DrinSpace.s4,
@@ -375,6 +363,545 @@ class _CallWindowState extends State<CallWindow> {
               ],
             ],
           ),
+        ),
+      ),
+    );
+  }
+
+  // ------------------------------------------------------ telefono (< 600 px)
+
+  /// In arrivo a schermo intero (DESIGN.md §7): avatar che squilla al
+  /// centro, Rifiuta a sinistra e Rispondi a destra, in basso a portata di
+  /// pollice.
+  Widget _incomingPhone(CallEvent call) {
+    final c = context.drin;
+    final name = _nameOf(call);
+    final showPreview = call.earlyMedia && call.video && p.videoEnabled;
+    final shown = name.isNotEmpty ? name : call.remoteNumber;
+    return _Entrance(
+      child: Material(
+        color: c.ground,
+        child: SafeArea(
+          child: Column(
+            children: [
+              const SizedBox(height: DrinSpace.s5),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Text(
+                    call.remoteVideo
+                        ? tr('Videochiamata in arrivo')
+                        : tr('Chiamata in arrivo'),
+                    style: DrinText.label.copyWith(color: c.muted),
+                  ),
+                  const SizedBox(width: DrinSpace.s2),
+                  _Bang(color: c.squilloLine),
+                ],
+              ),
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: DrinSpace.s5,
+                  ),
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      if (showPreview)
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(
+                            DrinRadius.panel,
+                          ),
+                          child: SizedBox(
+                            height: 240,
+                            width: double.infinity,
+                            child: VideoSlot(
+                              surface: p.remoteSurface,
+                              label: tr('Anteprima video in arrivo'),
+                            ),
+                          ),
+                        )
+                      else
+                        _RingingAvatar(name: shown),
+                      const SizedBox(height: DrinSpace.s4),
+                      Text(
+                        shown,
+                        textAlign: TextAlign.center,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: DrinText.displayStyle.copyWith(color: c.ink),
+                      ),
+                      if (name.isNotEmpty) ...[
+                        const SizedBox(height: DrinSpace.s1),
+                        Text(
+                          call.remoteNumber,
+                          style: DrinText.numberLarge.copyWith(
+                            color: c.muted,
+                          ),
+                        ),
+                      ],
+                      _CallerContextStrip(
+                        phone: p,
+                        call: call,
+                        name: name,
+                        compact: true,
+                      ),
+                      for (final other in p.otherCalls) ...[
+                        const SizedBox(height: DrinSpace.s3),
+                        _OtherCall(phone: p, call: other),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(
+                  DrinSpace.s6,
+                  0,
+                  DrinSpace.s6,
+                  DrinSpace.s6,
+                ),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    _RoundButton(
+                      icon: Icons.call_end_rounded,
+                      label: tr('Rifiuta'),
+                      color: c.busy,
+                      size: 72,
+                      onTap: () => p.hangup(call.id),
+                    ),
+                    if (call.remoteVideo && p.videoEnabled)
+                      _RoundButton(
+                        icon: Icons.videocam_rounded,
+                        label: tr('Rispondi in video'),
+                        color: c.free,
+                        size: 72,
+                        onTap: () => p.answer(call.id, true),
+                      ),
+                    _RoundButton(
+                      icon: Icons.call_rounded,
+                      label: tr('Rispondi'),
+                      color: c.free,
+                      size: 72,
+                      onTap: () => p.answer(call.id),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// In conversazione a schermo intero (DESIGN.md §7): spie in alto,
+  /// identità o pannello al centro, griglia 3 × 2 e Termina in basso.
+  Widget _phoneWindow(CallEvent call) {
+    final c = context.drin;
+    final name = _nameOf(call);
+    final outgoing = call.phase == CallPhase.outgoing;
+    final established = !outgoing;
+    final showVideo =
+        call.video &&
+        (call.phase == CallPhase.active || call.phase == CallPhase.paused);
+    final metrics = p.callAudioMetrics(call.id);
+    final quality = metrics != null && metrics.quality >= 0
+        ? metrics.quality
+        : p.callQuality(call.id);
+    final unstable =
+        metrics != null &&
+        ((metrics.lossPct ?? 0) > 2.0 || (metrics.jitterMs ?? 0) > 40.0);
+
+    // Griglia principale: sei tasti al massimo, il resto in "Altro".
+    final grid = <(IconData, String, bool, Color?, VoidCallback)>[
+      (
+        p.muted ? Icons.mic_off_rounded : Icons.mic_none_rounded,
+        p.muted ? tr('Riattiva') : tr('Muto'),
+        p.muted,
+        null,
+        p.toggleMute,
+      ),
+      if (established)
+        (
+          Icons.dialpad_rounded,
+          tr('Tastiera'),
+          _panel == _Panel.keypad,
+          null,
+          () => _toggle(_Panel.keypad),
+        ),
+      if (p.speakerAvailable)
+        (
+          p.speakerOn ? Icons.volume_up_rounded : Icons.volume_down_rounded,
+          tr('Vivavoce'),
+          p.speakerOn,
+          null,
+          p.toggleSpeaker,
+        ),
+      if (established) ...[
+        (
+          Icons.pause_rounded,
+          p.onHold ? tr('Riprendi') : tr('Attesa'),
+          p.onHold,
+          null,
+          p.toggleHold,
+        ),
+        if (p.canCompleteTransfer)
+          (
+            Icons.call_split_rounded,
+            tr('Completa'),
+            true,
+            null,
+            p.completeTransfer,
+          )
+        else
+          (
+            Icons.phone_forwarded_rounded,
+            tr('Trasferisci'),
+            _panel == _Panel.transfer,
+            null,
+            () => _toggle(_Panel.transfer),
+          ),
+        (
+          Icons.more_horiz_rounded,
+          tr('Altro'),
+          false,
+          null,
+          () => _phoneMore(call, name),
+        ),
+      ],
+    ];
+
+    Widget topBar() => Padding(
+      padding: const EdgeInsets.fromLTRB(
+        DrinSpace.s1,
+        DrinSpace.s1,
+        DrinSpace.s4,
+        0,
+      ),
+      child: Row(
+        children: [
+          IconButton(
+            tooltip: tr('Riduci'),
+            onPressed: () => setState(() => _mode = _Mode.mini),
+            icon: Icon(Icons.keyboard_arrow_down_rounded, color: c.ink),
+          ),
+          const Spacer(),
+          Wrap(
+            spacing: DrinSpace.s2,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              if (quality >= 0)
+                InkWell(
+                  borderRadius: BorderRadius.circular(DrinRadius.control),
+                  onTap: () => _toggle(_Panel.stats),
+                  child: Padding(
+                    padding: const EdgeInsets.all(DrinSpace.s1),
+                    child: _SignalBars(quality: quality, metrics: metrics),
+                  ),
+                ),
+              if (unstable)
+                _Tag(text: tr('Rete instabile'), color: c.squilloLine),
+              if (call.inConference)
+                _Tag(text: tr('Conferenza'), color: c.primary),
+              if (p.isRecording(call.id)) _Tag(text: 'REC', color: c.busy),
+            ],
+          ),
+        ],
+      ),
+    );
+
+    Widget identity() {
+      final paused = call.phase == CallPhase.paused;
+      final stateColor = outgoing
+          ? c.primary
+          : paused
+          ? c.away
+          : c.free;
+      final shown = name.isNotEmpty ? name : call.remoteNumber;
+      return Padding(
+        padding: const EdgeInsets.symmetric(horizontal: DrinSpace.s5),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Container(
+              padding: const EdgeInsets.all(6),
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: stateColor.withValues(alpha: 0.14),
+                border: Border.all(
+                  color: stateColor.withValues(alpha: 0.45),
+                  width: 2,
+                ),
+              ),
+              child: _Avatar(name: shown, size: 112),
+            ),
+            const SizedBox(height: DrinSpace.s4),
+            Text(
+              shown,
+              textAlign: TextAlign.center,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: DrinText.displayStyle.copyWith(color: c.ink),
+            ),
+            if (name.isNotEmpty) ...[
+              const SizedBox(height: DrinSpace.s1),
+              Text(
+                call.remoteNumber,
+                style: DrinText.numberLarge.copyWith(color: c.muted),
+              ),
+            ],
+            const SizedBox(height: DrinSpace.s3),
+            Text(
+              outgoing
+                  ? tr('Chiamata in corso…')
+                  : paused
+                  ? tr('In attesa')
+                  : _duration(),
+              style: (outgoing || paused ? DrinText.label : DrinText.number)
+                  .copyWith(
+                    color: outgoing
+                        ? c.primary
+                        : paused
+                        ? c.muted
+                        : c.freeText,
+                  ),
+            ),
+            _CallerContextStrip(
+              phone: p,
+              call: call,
+              name: name,
+              compact: true,
+            ),
+          ],
+        ),
+      );
+    }
+
+    // Tastiera DTMF come quella del telefono: chi è in linea resta visibile.
+    final keypad = Padding(
+      padding: const EdgeInsets.symmetric(horizontal: DrinSpace.s5),
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.end,
+        children: [
+          Text(
+            name.isNotEmpty ? name : call.remoteNumber,
+            overflow: TextOverflow.ellipsis,
+            style: DrinText.heading.copyWith(color: c.ink),
+          ),
+          Text(_duration(), style: DrinText.number.copyWith(color: c.muted)),
+          SizedBox(
+            height: 48,
+            child: FittedBox(
+              child: Text(
+                _dtmf.isEmpty ? ' ' : _dtmf,
+                style: DrinText.numberDisplay.copyWith(color: c.ink),
+              ),
+            ),
+          ),
+          for (var r = 0; r < 4; r++)
+            Padding(
+              padding: const EdgeInsets.only(bottom: DrinSpace.s3),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                children: [
+                  for (var k = 0; k < 3; k++)
+                    DialKey(
+                      digit: dialKeys[r * 3 + k].$1,
+                      letters: dialKeys[r * 3 + k].$2,
+                      size: 64,
+                      onTap: () {
+                        final d = dialKeys[r * 3 + k].$1;
+                        setState(() => _dtmf += d);
+                        p.sendDtmf(d);
+                      },
+                    ),
+                ],
+              ),
+            ),
+          TextButton(
+            onPressed: () => setState(() => _panel = _Panel.none),
+            child: Text(tr('Nascondi tastiera')),
+          ),
+        ],
+      ),
+    );
+    final middle = _panel == _Panel.keypad
+        ? keypad
+        : _panel != _Panel.none
+        ? Container(
+            margin: const EdgeInsets.symmetric(horizontal: DrinSpace.s3),
+            decoration: BoxDecoration(
+              color: c.raised,
+              border: Border.all(color: c.line),
+              borderRadius: BorderRadius.circular(DrinRadius.panel),
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: _sidePanel(call),
+          )
+        : showVideo
+        ? _video()
+        : identity();
+
+    return Material(
+      color: c.ground,
+      child: SafeArea(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            topBar(),
+            if (p.otherCalls.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(
+                  DrinSpace.s4,
+                  DrinSpace.s2,
+                  DrinSpace.s4,
+                  0,
+                ),
+                child: Wrap(
+                  spacing: DrinSpace.s2,
+                  runSpacing: DrinSpace.s2,
+                  children: [
+                    for (final other in p.otherCalls)
+                      _OtherCall(phone: p, call: other),
+                  ],
+                ),
+              ),
+            Expanded(child: middle),
+            const SizedBox(height: DrinSpace.s4),
+            // Con un pannello aperto restano solo il pannello e Termina.
+            if (_panel == _Panel.none)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: DrinSpace.s5),
+              child: Wrap(
+                alignment: WrapAlignment.center,
+                runSpacing: DrinSpace.s3,
+                children: [
+                  for (final s in grid)
+                    SizedBox(
+                      width: 96,
+                      child: _ToolButton(
+                        icon: s.$1,
+                        label: s.$2,
+                        on: s.$3,
+                        onColor: s.$4,
+                        onTap: s.$5,
+                        slotWidth: 96,
+                        diameter: 64,
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            if (_panel == _Panel.none) const SizedBox(height: DrinSpace.s4),
+            Center(
+              child: _RoundButton(
+                icon: Icons.call_end_rounded,
+                label: tr('Termina'),
+                color: c.busy,
+                size: 72,
+                onTap: () => p.hangup(call.id),
+              ),
+            ),
+            const SizedBox(height: DrinSpace.s4),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// "Altro" del telefono: le azioni che non stanno nella griglia.
+  Future<void> _phoneMore(CallEvent call, String name) {
+    final c = context.drin;
+    final actions = <(IconData, String, VoidCallback)>[
+      (Icons.add_call, tr('Nuova chiamata'), () => _toggle(_Panel.newCall)),
+      (
+        Icons.group_add_outlined,
+        tr('Aggiungi partecipante'),
+        () => _toggle(_Panel.participant),
+      ),
+      if (p.canMergeConference)
+        (
+          Icons.call_merge_rounded,
+          tr('Unisci in conferenza'),
+          p.mergeConference,
+        ),
+      if (p.canCompleteTransfer)
+        (
+          Icons.phone_forwarded_rounded,
+          tr('Trasferisci'),
+          () => _toggle(_Panel.transfer),
+        ),
+      if (p.canRecord(call))
+        (
+          Icons.fiber_manual_record_outlined,
+          p.isRecording(call.id) ? tr('Ferma registrazione') : tr('Registra'),
+          p.toggleRecording,
+        ),
+      if (p.videoEnabled)
+        (
+          call.video ? Icons.videocam_off_outlined : Icons.videocam_rounded,
+          call.video ? tr('Disattiva video') : tr('Video'),
+          p.toggleCallVideo,
+        ),
+      (
+        p.noteOf(call.id).isEmpty
+            ? Icons.sticky_note_2_outlined
+            : Icons.sticky_note_2_rounded,
+        tr('Note'),
+        () => _toggle(_Panel.note),
+      ),
+      (
+        Icons.network_check_rounded,
+        tr('Qualità rete (QoS)'),
+        () => _toggle(_Panel.stats),
+      ),
+      if (p.screenPopUriFor(call.remoteNumber, name: name) != null)
+        (
+          Icons.open_in_new_rounded,
+          tr('Apri CRM'),
+          () => p.openScreenPop(call.remoteNumber, name: name),
+        ),
+    ];
+    return showModalBottomSheet<void>(
+      context: context,
+      useSafeArea: true,
+      showDragHandle: true,
+      backgroundColor: c.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(
+          top: Radius.circular(DrinRadius.sheet),
+        ),
+      ),
+      builder: (ctx) => SingleChildScrollView(
+        padding: const EdgeInsets.only(bottom: DrinSpace.s4),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (final (icon, label, run) in actions)
+              InkWell(
+                onTap: () {
+                  Navigator.pop(ctx);
+                  run();
+                },
+                child: SizedBox(
+                  height: 52,
+                  child: Row(
+                    children: [
+                      const SizedBox(width: DrinSpace.s5),
+                      Icon(icon, size: 22, color: c.muted),
+                      const SizedBox(width: DrinSpace.s4),
+                      Expanded(
+                        child: Text(
+                          label,
+                          style: DrinText.body.copyWith(color: c.ink),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+          ],
         ),
       ),
     );
@@ -485,7 +1012,7 @@ class _CallWindowState extends State<CallWindow> {
 
   // ------------------------------------------------------- in conversazione
 
-  Widget _window(CallEvent call, bool full, {bool phoneLayout = false}) {
+  Widget _window(CallEvent call, bool full) {
     final c = context.drin;
     final name = _nameOf(call);
     final outgoing = call.phase == CallPhase.outgoing;
@@ -504,7 +1031,7 @@ class _CallWindowState extends State<CallWindow> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          _header(call, name, full, phoneLayout: phoneLayout),
+          _header(call, name, full),
           _CallerContextStrip(phone: p, call: call, name: name),
           if (p.otherCalls.isNotEmpty)
             Container(
@@ -520,20 +1047,7 @@ class _CallWindowState extends State<CallWindow> {
               ),
             ),
           Expanded(
-            child: phoneLayout && _panel != _Panel.none
-                ? Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      if (showVideo) SizedBox(height: 200, child: _video()),
-                      Expanded(
-                        child: Container(
-                          color: c.raised,
-                          child: _sidePanel(call),
-                        ),
-                      ),
-                    ],
-                  )
-                : Row(
+            child: Row(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       Expanded(
@@ -559,12 +1073,7 @@ class _CallWindowState extends State<CallWindow> {
     );
   }
 
-  Widget _header(
-    CallEvent call,
-    String name,
-    bool full, {
-    bool phoneLayout = false,
-  }) {
+  Widget _header(CallEvent call, String name, bool full) {
     final c = context.drin;
     final metrics = p.callAudioMetrics(call.id);
     final quality = metrics != null && metrics.quality >= 0
@@ -666,72 +1175,6 @@ class _CallWindowState extends State<CallWindow> {
             label: Text(tr('Apri CRM')),
           )
         : null;
-
-    if (phoneLayout) {
-      return Container(
-        padding: const EdgeInsets.fromLTRB(
-          DrinSpace.s4,
-          DrinSpace.s3,
-          DrinSpace.s2,
-          DrinSpace.s3,
-        ),
-        decoration: BoxDecoration(
-          color: c.surface,
-          border: Border(bottom: BorderSide(color: c.line)),
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        name.isNotEmpty ? name : call.remoteNumber,
-                        overflow: TextOverflow.ellipsis,
-                        style: DrinText.heading.copyWith(color: c.ink),
-                      ),
-                      if (name.isNotEmpty)
-                        Text(
-                          call.remoteNumber,
-                          overflow: TextOverflow.ellipsis,
-                          style: DrinText.number.copyWith(color: c.muted),
-                        ),
-                    ],
-                  ),
-                ),
-                noteBtn,
-                const SizedBox(width: DrinSpace.s1),
-                IconButton(
-                  tooltip: tr('Riduci'),
-                  onPressed: () => setState(() => _mode = _Mode.mini),
-                  icon: Icon(Icons.picture_in_picture_alt_outlined, color: c.ink),
-                ),
-              ],
-            ),
-            const SizedBox(height: DrinSpace.s2),
-            Wrap(
-              spacing: DrinSpace.s2,
-              runSpacing: DrinSpace.s1,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                statusPill,
-                ?qualityChip,
-                ?unstableChip,
-                ?codecChip,
-                if (call.inConference)
-                  _Tag(text: tr('Conferenza'), color: c.primary),
-                if (p.isRecording(call.id)) _Tag(text: 'REC', color: c.busy),
-                ?crmBtn,
-              ],
-            ),
-          ],
-        ),
-      );
-    }
 
     return Container(
       padding: const EdgeInsets.fromLTRB(
@@ -1554,6 +1997,7 @@ class _ToolButton extends StatelessWidget {
     this.onColor,
     this.slotWidth = 86,
     this.buttonSize = DrinButtonSize.lg,
+    this.diameter,
   });
   final IconData icon;
   final String label;
@@ -1563,13 +2007,18 @@ class _ToolButton extends StatelessWidget {
   final double slotWidth;
   final DrinButtonSize buttonSize;
 
+  /// Diametro fisso (telefono: 64); altrimenti dalla taglia.
+  final double? diameter;
+
   @override
   Widget build(BuildContext context) {
     final c = context.drin;
     final bg = on ? (onColor ?? c.primary) : c.panel;
     final fg = on ? (onColor == c.busy ? c.onBusy : c.onPrimary) : c.ink;
-    final diameter = DrinButtons.sizeOf(context, buttonSize);
-    final iconPx = DrinButtons.iconOf(buttonSize) + 2;
+    final diameter = this.diameter ?? DrinButtons.sizeOf(context, buttonSize);
+    final iconPx = this.diameter != null
+        ? this.diameter! * 0.38
+        : DrinButtons.iconOf(buttonSize) + 2;
     return Padding(
       padding: EdgeInsets.symmetric(
         horizontal: DrinButtons.gapOf(buttonSize) / 2,
@@ -1620,11 +2069,15 @@ class _RoundButton extends StatefulWidget {
     required this.label,
     required this.color,
     required this.onTap,
+    this.size = 56,
   });
   final IconData icon;
   final String label;
   final Color color;
   final VoidCallback onTap;
+
+  /// Diametro del cerchio (telefono a schermo intero: 72).
+  final double size;
 
   @override
   State<_RoundButton> createState() => _RoundButtonState();
@@ -1658,13 +2111,13 @@ class _RoundButtonState extends State<_RoundButton> {
               duration: DrinMotion.of(context, DrinMotion.fast),
               curve: _down ? DrinMotion.curve : Curves.elasticOut,
               child: Container(
-                width: 56,
-                height: 56,
+                width: widget.size,
+                height: widget.size,
                 decoration: BoxDecoration(
                   color: widget.color,
                   shape: BoxShape.circle,
                 ),
-                child: Icon(widget.icon, color: fg, size: 26),
+                child: Icon(widget.icon, color: fg, size: widget.size * 0.46),
               ),
             ),
             const SizedBox(height: DrinSpace.s1 + 2),

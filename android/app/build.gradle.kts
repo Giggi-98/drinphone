@@ -29,6 +29,18 @@ android {
         versionName = flutter.versionName
     }
 
+    // ─── PERCHÉ NON BASTA il default (librerie native non compresse) ───
+    // AGP mette le .so nell'APK non compresse (si caricano senza estrarle):
+    // liblinphone + libflutter + libapp fanno ~45 MB "in chiaro". Finché
+    // l'APK si distribuisce a mano/MDM (non AAB su Play, che ottimizza da
+    // sé) conta il download: compresse l'APK arm64 scende di circa metà,
+    // al costo di estrarle all'installazione. Da rivedere col passaggio ad AAB.
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+        }
+    }
+
     buildTypes {
         release {
             // TODO: Add your own signing config for the release build.

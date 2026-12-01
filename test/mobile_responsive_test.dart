@@ -73,7 +73,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('HomeScreen e Preferenze su telefono (412x915): bottom bar, drawer e nessun overflow', (
+  testWidgets('HomeScreen e Preferenze su telefono (412x915): barra in basso, foglio account e nessun overflow', (
     tester,
   ) async {
     await setPhoneSize(tester, const Size(412, 915));
@@ -88,33 +88,63 @@ void main() {
     await settleFrames(tester);
 
     expect(find.byType(NavigationBar), findsOneWidget);
-    expect(find.byIcon(Icons.menu_rounded), findsOneWidget);
     expect(find.text('Mario'), findsOneWidget);
     expect(tester.takeException(), isNull);
 
-    // Navigazione via bottom bar
-    await tester.tap(find.byIcon(Icons.import_contacts_rounded).last);
-    await settleFrames(tester);
-    expect(tester.takeException(), isNull);
+    // Navigazione dalla barra in basso, etichette sempre visibili.
+    Finder tab(String label) => find.descendant(
+      of: find.byType(NavigationBar),
+      matching: find.text(label),
+    );
+    for (final label in [
+      'Rubrica',
+      'Recenti',
+      'Segreteria',
+      'Tastiera',
+      'Interni',
+    ]) {
+      expect(tab(label), findsOneWidget);
+      await tester.tap(tab(label));
+      await settleFrames(tester);
+      expect(tester.takeException(), isNull, reason: label);
+    }
 
-    await tester.tap(find.byIcon(Icons.history_rounded).last);
+    // Tastiera: si compone e si chiama.
+    await tester.tap(tab('Tastiera'));
     await settleFrames(tester);
-    expect(tester.takeException(), isNull);
-
-    await tester.tap(find.byIcon(Icons.voicemail_rounded).last);
+    for (final d in ['2', '0', '1']) {
+      await tester.tap(find.bySemanticsLabel(d).first);
+      await tester.pump();
+    }
+    expect(find.text('201'), findsWidgets);
+    await tester.tap(find.byKey(const ValueKey('dialer_call')));
     await settleFrames(tester);
-    expect(tester.takeException(), isNull);
+    expect(engine.log.any((l) => l.startsWith('dial 201')), isTrue);
+    engine.callsCtl.add(
+      const CallEvent(
+        id: 100,
+        phase: CallPhase.ended,
+        direction: CallDirection.outgoing,
+        remoteNumber: '201',
+      ),
+    );
+    await settleFrames(tester);
 
-    // Apertura Drawer -> Preferenze (in tema scuro)
+    // Avatar -> foglio account -> Preferenze (in tema scuro), poi indietro.
     await tester.runAsync(() => phone.setThemeMode(ThemeMode.dark));
-    await tester.tap(find.byIcon(Icons.menu_rounded));
+    await tester.tap(find.byKey(const ValueKey('account_avatar')));
     await settleFrames(tester);
     expect(find.text('Preferenze'), findsWidgets);
 
     await tester.tap(find.text('Preferenze').last);
     await settleFrames(tester);
     expect(find.byType(ChoiceChip), findsWidgets);
+    expect(find.byType(NavigationBar), findsNothing);
     expect(tester.takeException(), isNull);
+
+    await tester.tap(find.byTooltip('Indietro'));
+    await settleFrames(tester);
+    expect(find.byType(NavigationBar), findsOneWidget);
   });
 
   testWidgets('CallWindow su telefono (360x780): entrante, attiva, tastierino e ridotta', (
@@ -157,10 +187,15 @@ void main() {
     expect(find.text('Termina'), findsOneWidget);
     expect(tester.takeException(), isNull);
 
-    await tester.tap(find.text('Tastiera'));
+    await tester.tap(find.text('Tastiera').last);
     await settleFrames(tester);
-    expect(find.text('1'), findsOneWidget);
+    expect(find.text('Nascondi tastiera'), findsOneWidget);
     expect(tester.takeException(), isNull);
+    await tester.tap(find.bySemanticsLabel('5').last);
+    await tester.pump();
+    expect(engine.log, contains('dtmf 11 5'));
+    await tester.tap(find.text('Nascondi tastiera'));
+    await settleFrames(tester);
 
     // Riduci a barra mini
     await tester.tap(find.byTooltip('Riduci'));

@@ -628,14 +628,7 @@ class _HistoryViewState extends State<HistoryView> {
     final cdr = conn != null && conn.cdrConfigured;
     if (!cdr) _source = _Source.local;
     final local = _source == _Source.local;
-    return Container(
-      margin: const EdgeInsets.all(DrinSpace.s4),
-      padding: const EdgeInsets.all(DrinSpace.s4),
-      decoration: BoxDecoration(
-        color: c.surface,
-        border: Border.all(color: c.line),
-        borderRadius: BorderRadius.circular(DrinRadius.panel),
-      ),
+    return SectionFrame(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -790,38 +783,51 @@ class _HistoryViewState extends State<HistoryView> {
               final wide = box.maxWidth >= 1000;
               final narrow = box.maxWidth < 600;
               if (narrow) {
+                // Telefono: titolo nella barra in alto, ricerca accanto ai
+                // comandi e filtri su una riga che scorre (DESIGN.md §7).
+                final phoneLayout = isPhoneLayout(context);
+                final field = TextField(
+                  controller: _filter,
+                  onChanged: (_) => setState(() => _page = 0),
+                  decoration: InputDecoration(
+                    prefixIcon: const Icon(Icons.search_rounded, size: 18),
+                    hintText: tr('Nome o numero'),
+                    hintStyle: DrinText.body.copyWith(color: c.muted),
+                  ),
+                );
+                final chips = [
+                  if (source.isNotEmpty) ...[
+                    ...source,
+                    const SizedBox(width: DrinSpace.s3),
+                  ],
+                  ...filters,
+                ];
                 return Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     Row(
                       children: [
-                        Expanded(child: title),
+                        Expanded(child: phoneLayout ? field : title),
                         _viewMenu(c, local),
                         if (local && p.history.isNotEmpty) search.last,
                       ],
                     ),
-                    const SizedBox(height: DrinSpace.s2),
-                    TextField(
-                      controller: _filter,
-                      onChanged: (_) => setState(() => _page = 0),
-                      decoration: InputDecoration(
-                        prefixIcon: const Icon(Icons.search_rounded, size: 18),
-                        hintText: tr('Nome o numero'),
-                        hintStyle: DrinText.body.copyWith(color: c.muted),
-                      ),
-                    ),
+                    if (!phoneLayout) ...[
+                      const SizedBox(height: DrinSpace.s2),
+                      field,
+                    ],
                     const SizedBox(height: DrinSpace.s3),
-                    Wrap(
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      runSpacing: DrinSpace.s2,
-                      children: [
-                        if (source.isNotEmpty) ...[
-                          ...source,
-                          const SizedBox(width: DrinSpace.s3),
-                        ],
-                        ...filters,
-                      ],
-                    ),
+                    if (phoneLayout)
+                      SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        child: Row(children: chips),
+                      )
+                    else
+                      Wrap(
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        runSpacing: DrinSpace.s2,
+                        children: chips,
+                      ),
                   ],
                 );
               }

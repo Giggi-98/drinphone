@@ -30,11 +30,11 @@ class CallForegroundService : Service() {
         private const val CHANNEL_INCOMING = "drinphone_call_incoming"
 
         private const val ACTION_SYNC = "it.econnet.drinphone.action.CALL_SYNC"
-        private const val ACTION_ANSWER = "it.econnet.drinphone.action.CALL_ANSWER"
+        const val ACTION_ANSWER = "it.econnet.drinphone.action.CALL_ANSWER"
         private const val ACTION_DECLINE = "it.econnet.drinphone.action.CALL_DECLINE"
         private const val ACTION_HANGUP = "it.econnet.drinphone.action.CALL_HANGUP"
 
-        private const val EXTRA_CALL_ID = "call_id"
+        const val EXTRA_CALL_ID = "call_id"
         private const val EXTRA_TITLE = "title"
         private const val EXTRA_SUBTITLE = "subtitle"
         private const val EXTRA_INCOMING = "incoming"
@@ -80,11 +80,6 @@ class CallForegroundService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
-            ACTION_ANSWER -> {
-                val id = intent.getLongExtra(EXTRA_CALL_ID, 0L)
-                actionListener?.onNotificationAnswer(id)
-                return START_NOT_STICKY
-            }
             ACTION_DECLINE -> {
                 val id = intent.getLongExtra(EXTRA_CALL_ID, 0L)
                 actionListener?.onNotificationDecline(id)
@@ -126,7 +121,20 @@ class CallForegroundService : Service() {
         } else {
             0
         }
-        ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, serviceType)
+        try {
+            ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, serviceType)
+        } catch (e: SecurityException) {
+            // Android 14: il tipo "microphone" si chiede solo con l'app in
+            // primo piano. Senza, il servizio resta in vita come "phoneCall";
+            // al prossimo aggiornamento in primo piano si riprova.
+            if (!allowMic || Build.VERSION.SDK_INT < Build.VERSION_CODES.R) throw e
+            ServiceCompat.startForeground(
+                this,
+                NOTIFICATION_ID,
+                notification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_PHONE_CALL,
+            )
+        }
     }
 
     private fun ensureChannels() {
@@ -178,7 +186,19 @@ class CallForegroundService : Service() {
             .setOngoing(true)
             .setOnlyAlertOnce(!incoming)
             .setCategory(NotificationCompat.CATEGORY_CALL)
-            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            // Sulla schermata di blocco solo "DrinPhone · Chiamata …": nome e
+            // numero di chi chiama si vedono dopo lo sblocco.
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setPublicVersion(
+                NotificationCompat.Builder(
+                    this,
+                    if (incoming) CHANNEL_INCOMING else CHANNEL_ACTIVE,
+                )
+                    .setSmallIcon(R.drawable.ic_call_notification)
+                    .setContentTitle("DrinPhone")
+                    .setContentText(if (incoming) "Chiamata in arrivo" else "Chiamata in corso")
+                    .build(),
+            )
             .setPriority(
                 if (incoming) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_LOW,
             )
@@ -186,7 +206,18 @@ class CallForegroundService : Service() {
 
         if (incoming) {
             val declinePi = serviceActionPi(ACTION_DECLINE, callId, 1, piFlags)
-            val answerPi = serviceActionPi(ACTION_ANSWER, callId, 2, piFlags)
+            // Rispondi apre l'app (niente trampolino dal servizio): così il
+            // permesso del microfono e il tipo "microphone" sono concessi.
+            val answerPi = PendingIntent.getActivity(
+                this,
+                2,
+                Intent(this, MainActivity::class.java).apply {
+                    action = ACTION_ANSWER
+                    putExtra(EXTRA_CALL_ID, callId)
+                    flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                },
+                piFlags,
+            )
             builder
                 .addAction(0, "Rifiuta", declinePi)
                 .addAction(0, "Rispondi", answerPi)

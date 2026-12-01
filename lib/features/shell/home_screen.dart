@@ -30,6 +30,7 @@ import '../update/release_notes_dialog.dart';
 import '../update/update_panel.dart';
 import 'desktop_shell.dart';
 import 'function_keys_panel.dart';
+import 'mobile_shell.dart';
 import 'search_box.dart';
 import 'shortcuts.dart';
 import 'widgets.dart';
@@ -46,6 +47,8 @@ class HomeScreen extends StatefulWidget {
 
 enum _Section {
   extensions,
+  // Solo telefono: la tastiera è una sezione (sul desktop è nella ricerca).
+  keypad,
   live,
   pbxEvents,
   contacts,
@@ -342,6 +345,32 @@ class _HomeScreenState extends State<HomeScreen> {
   });
 
   Future<void> _toggleFunctionKeys() async {
+    if (isPhoneLayout(context)) {
+      await showModalBottomSheet<void>(
+        context: context,
+        isScrollControlled: true,
+        useSafeArea: true,
+        backgroundColor: context.drin.surface,
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(
+            top: Radius.circular(DrinRadius.sheet),
+          ),
+        ),
+        clipBehavior: Clip.antiAlias,
+        builder: (ctx) => FractionallySizedBox(
+          heightFactor: 0.85,
+          child: ListenableBuilder(
+            listenable: p,
+            builder: (_, _) => FunctionKeysPanel(
+              phone: p,
+              isDialog: true,
+              onClose: () => Navigator.pop(ctx),
+            ),
+          ),
+        ),
+      );
+      return;
+    }
     final narrow = MediaQuery.sizeOf(context).width < 940;
     if (!narrow) {
       await p.setViewFlag('fnKeys.open', !p.viewFlag('fnKeys.open'));
@@ -427,7 +456,20 @@ class _HomeScreenState extends State<HomeScreen> {
     }
     if (!p.loggedIn) return AccountPicker(phone: p);
     if (_miniHud) return _miniHudView(c);
-    final phoneLayout = MediaQuery.sizeOf(context).width < 600;
+    final phoneLayout = isPhoneLayout(context);
+    final banners = [
+      if (p.engineError != null)
+        _banner(c, tr('Motore SIP non avviato: {e}', {'e': p.engineError!})),
+      if (p.engineError == null && p.settings.account == null)
+        _banner(
+          c,
+          tr('Nessun account SIP configurato.'),
+          action: (tr('Configura'), _openPreferences),
+        ),
+      for (final rem in p.dueReminders) _reminderBanner(c, p, rem),
+      for (final w in p.readyBusyCallbacks) _busyCallbackBanner(c, p, w),
+    ];
+    if (phoneLayout) return _phoneShell(c, banners);
     final liveCalls = [for (final x in p.connections) ...x.visibleCalls];
     final pbxAlerts = p.connections.fold(0, (s, x) => s + x.liveAlertCount);
     final mainBody = Stack(
@@ -443,22 +485,7 @@ class _HomeScreenState extends State<HomeScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (p.engineError != null)
-                    _banner(
-                      c,
-                      tr('Motore SIP non avviato: {e}', {'e': p.engineError!}),
-                    ),
-                  if (p.engineError == null && p.settings.account == null)
-                    _banner(
-                      c,
-                      tr('Nessun account SIP configurato.'),
-                      action: (tr('Configura'), _openPreferences),
-                    ),
-                  for (final rem in p.dueReminders) _reminderBanner(c, p, rem),
-                  for (final w in p.readyBusyCallbacks)
-                    _busyCallbackBanner(c, p, w),
-                ],
+                children: banners,
               ),
             ),
             Expanded(
@@ -471,56 +498,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       Expanded(
-                        child: AnimatedSectionSwitch(
-                          child: switch (_effectiveSection) {
-                            _Section.extensions => _ExtensionsView(
-                              key: const ValueKey('sec_ext'),
-                              phone: p,
-                              onCall: _call,
-                              onShowLive: p.hasLiveCalls
-                                  ? (ext) {
-                                      _liveFocus = ext;
-                                      _go(_Section.live);
-                                    }
-                                  : null,
-                            ),
-                            _Section.contacts => ContactsView(
-                              key: const ValueKey('sec_contacts'),
-                              phone: p,
-                              onCall: _call,
-                            ),
-                            _Section.history => HistoryView(
-                              key: const ValueKey('sec_history'),
-                              phone: p,
-                              onCall: _call,
-                            ),
-                            _Section.voicemail => VoicemailView(
-                              key: const ValueKey('sec_vm'),
-                              phone: p,
-                              onCall: _call,
-                            ),
-                            _Section.live => LiveCallsView(
-                              key: const ValueKey('sec_live'),
-                              phone: p,
-                              focus: _liveFocus,
-                              onOpenPreferences: () => _openPreferences(5),
-                            ),
-                            _Section.pbxEvents => PbxEventsView(
-                              key: const ValueKey('sec_pbx_events'),
-                              phone: p,
-                              onOpenPreferences: () => _openPreferences(5),
-                              onSelectExtension: (ext) {
-                                _liveFocus = ext;
-                                _go(_Section.live);
-                              },
-                            ),
-                            _Section.preferences => PreferencesView(
-                              key: ValueKey(('sec_prefs', _prefsTab)),
-                              phone: p,
-                              initialTab: _prefsTab,
-                            ),
-                          },
-                        ),
+                        child: AnimatedSectionSwitch(child: _sectionView()),
                       ),
                       if (docked)
                         FunctionKeysPanel(
@@ -546,39 +524,6 @@ class _HomeScreenState extends State<HomeScreen> {
       ],
     );
 
-    if (phoneLayout) {
-      return Scaffold(
-        key: _scaffoldKey,
-        drawer: Drawer(
-          width: 272,
-          backgroundColor: c.side,
-          child: SafeArea(
-            child: _Sidebar(
-              inDrawer: true,
-              section: _effectiveSection,
-              missed: p.missedUnseen,
-              voicemailNew: p.voicemailUnseen,
-              pbxAlerts: pbxAlerts,
-              showLive: p.hasLiveCalls,
-              live: liveCalls,
-              update: p.updater?.available?.version,
-              onUpdate: () {
-                Navigator.pop(context);
-                showUpdateDialog(context, p, p.updater!);
-              },
-              menu: _menu,
-              onSection: (s) {
-                Navigator.pop(context);
-                _go(s);
-              },
-            ),
-          ),
-        ),
-        bottomNavigationBar: _mobileBottomBar(c, liveCalls),
-        body: SafeArea(bottom: false, child: mainBody),
-      );
-    }
-
     return Scaffold(
       key: _scaffoldKey,
       body: Row(
@@ -603,63 +548,147 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  Widget _mobileBottomBar(DrinColors c, List<LiveCall> live) {
-    final items = <(_Section section, IconData icon, String label, int badge)>[
-      (_Section.extensions, Icons.grid_view_rounded, tr('Interni'), 0),
-      if (p.hasLiveCalls)
-        (_Section.live, Icons.graphic_eq_rounded, tr('Live'), live.length),
-      (_Section.contacts, Icons.import_contacts_rounded, tr('Rubrica'), 0),
-      (
-        _Section.history,
-        Icons.history_rounded,
-        tr('Registro chiamate'),
-        p.missedUnseen,
+  Widget _sectionView() => switch (_effectiveSection) {
+    _Section.extensions => _ExtensionsView(
+      key: const ValueKey('sec_ext'),
+      phone: p,
+      onCall: _call,
+      onShowLive: p.hasLiveCalls
+          ? (ext) {
+              _liveFocus = ext;
+              _go(_Section.live);
+            }
+          : null,
+    ),
+    _Section.keypad => MobileDialer(
+      key: const ValueKey('sec_keypad'),
+      phone: p,
+      onCall: _call,
+    ),
+    _Section.contacts => ContactsView(
+      key: const ValueKey('sec_contacts'),
+      phone: p,
+      onCall: _call,
+    ),
+    _Section.history => HistoryView(
+      key: const ValueKey('sec_history'),
+      phone: p,
+      onCall: _call,
+    ),
+    _Section.voicemail => VoicemailView(
+      key: const ValueKey('sec_vm'),
+      phone: p,
+      onCall: _call,
+    ),
+    _Section.live => LiveCallsView(
+      key: const ValueKey('sec_live'),
+      phone: p,
+      focus: _liveFocus,
+      onOpenPreferences: () => _openPreferences(5),
+    ),
+    _Section.pbxEvents => PbxEventsView(
+      key: const ValueKey('sec_pbx_events'),
+      phone: p,
+      onOpenPreferences: () => _openPreferences(5),
+      onSelectExtension: (ext) {
+        _liveFocus = ext;
+        _go(_Section.live);
+      },
+    ),
+    _Section.preferences => PreferencesView(
+      key: ValueKey(('sec_prefs', _prefsTab)),
+      phone: p,
+      initialTab: _prefsTab,
+    ),
+  };
+
+  /// Sezioni della barra in basso del telefono (DESIGN.md §7).
+  static const _phoneTabs = [
+    _Section.extensions,
+    _Section.history,
+    _Section.keypad,
+    _Section.contacts,
+    _Section.voicemail,
+  ];
+
+  /// Ultima sezione della barra: dove tornano le pagine secondarie.
+  _Section _phoneTab = _Section.extensions;
+
+  /// Telefono: barra in basso con etichette, pagine secondarie con la
+  /// freccia indietro, chiamata sopra a tutto (DESIGN.md §7 "Telefono").
+  Widget _phoneShell(DrinColors c, List<Widget> banners) {
+    final section = _effectiveSection;
+    final tabIndex = _phoneTabs.indexOf(section);
+    if (tabIndex >= 0) _phoneTab = section;
+    final title = switch (section) {
+      _Section.extensions => tr('Interni'),
+      _Section.keypad => tr('Tastiera'),
+      _Section.history => tr('Recenti'),
+      _Section.contacts => tr('Rubrica'),
+      _Section.voicemail => tr('Segreteria'),
+      _Section.live => tr('Chiamate in corso'),
+      _Section.pbxEvents => tr('Eventi PBX'),
+      _Section.preferences => tr('Preferenze'),
+    };
+    return MobileScaffold(
+      phone: p,
+      title: title,
+      selected: tabIndex,
+      onTab: (i) => _go(_phoneTabs[i]),
+      onBack: tabIndex < 0 ? () => _go(_phoneTab) : null,
+      onAccount: () => showMobileAccountSheet(
+        context,
+        phone: p,
+        onSetPresence: _setPresence,
+        onFunctionKeys: _toggleFunctionKeys,
+        onPreferences: _openPreferences,
+        onRename: _renameProfile,
+        onLogout: _logout,
+        onLive: p.hasLiveCalls ? () => _go(_Section.live) : null,
+        onPbxEvents: p.hasLiveCalls ? () => _go(_Section.pbxEvents) : null,
       ),
-      (
-        _Section.voicemail,
-        Icons.voicemail_rounded,
-        tr('Casella vocale'),
-        p.voicemailUnseen,
-      ),
-    ];
-    final current = items.indexWhere((e) => e.$1 == _effectiveSection);
-    return Container(
-      decoration: BoxDecoration(
-        color: c.side,
-        border: Border(top: BorderSide(color: c.border)),
-      ),
-      child: NavigationBar(
-        height: 64,
-        backgroundColor: c.side,
-        indicatorColor: c.panel,
-        selectedIndex: current < 0 ? 0 : current,
-        labelBehavior: NavigationDestinationLabelBehavior.onlyShowSelected,
-        onDestinationSelected: (i) => _go(items[i].$1),
-        destinations: [
-          for (final item in items)
-            NavigationDestination(
-              icon: item.$4 > 0
-                  ? Badge.count(
-                      count: item.$4,
-                      backgroundColor: item.$1 == _Section.live
-                          ? c.primary
-                          : c.busy,
-                      child: Icon(item.$2, color: c.muted),
-                    )
-                  : Icon(item.$2, color: c.muted),
-              selectedIcon: item.$4 > 0
-                  ? Badge.count(
-                      count: item.$4,
-                      backgroundColor: item.$1 == _Section.live
-                          ? c.primary
-                          : c.busy,
-                      child: Icon(item.$2, color: c.primary),
-                    )
-                  : Icon(item.$2, color: c.primary),
-              label: item.$3,
-            ),
-        ],
-      ),
+      tabs: [
+        MobileTab(
+          icon: Icons.grid_view_outlined,
+          selectedIcon: Icons.grid_view_rounded,
+          label: tr('Interni'),
+        ),
+        MobileTab(
+          icon: Icons.schedule_outlined,
+          selectedIcon: Icons.watch_later_rounded,
+          label: tr('Recenti'),
+          badge: p.missedUnseen,
+        ),
+        MobileTab(
+          icon: Icons.dialpad_outlined,
+          selectedIcon: Icons.dialpad_rounded,
+          label: tr('Tastiera'),
+        ),
+        MobileTab(
+          icon: Icons.contacts_outlined,
+          selectedIcon: Icons.contacts_rounded,
+          label: tr('Rubrica'),
+        ),
+        MobileTab(
+          icon: Icons.voicemail_outlined,
+          selectedIcon: Icons.voicemail_rounded,
+          label: tr('Segreteria'),
+          badge: p.voicemailUnseen,
+        ),
+      ],
+      banners: banners,
+      body: AnimatedSectionSwitch(child: _sectionView()),
+      overlays: [
+        if (p.call == null && p.lastEndedWrapUp != null)
+          Positioned(
+            left: DrinSpace.s3,
+            right: DrinSpace.s3,
+            bottom: 68 + DrinSpace.s3 + MediaQuery.paddingOf(context).bottom,
+            child: _WrapUpCard(phone: p),
+          ),
+        // Chiamata a schermo intero, sopra le barre.
+        CallWindow(phone: p),
+      ],
     );
   }
 
@@ -1224,70 +1253,6 @@ class _HomeScreenState extends State<HomeScreen> {
       ),
     );
 
-    if (phoneLayout) {
-      return Container(
-        padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
-        decoration: BoxDecoration(
-          color: c.side,
-          border: Border(bottom: BorderSide(color: c.border)),
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(
-              children: [
-                IconButton(
-                  tooltip: tr('Menu'),
-                  style: DrinButtons.iconStyle(
-                    context,
-                    size: DrinButtonSize.sm,
-                    shrinkWrap: true,
-                  ),
-                  onPressed: () => _scaffoldKey.currentState?.openDrawer(),
-                  icon: Icon(
-                    Icons.menu_rounded,
-                    size: DrinButtons.iconOf(DrinButtonSize.md),
-                    color: c.ink,
-                  ),
-                ),
-                const SizedBox(width: 6),
-                Expanded(
-                  child: Align(
-                    alignment: Alignment.centerLeft,
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Flexible(child: regWidget),
-                        if (presenceWidget != null) ...[
-                          const SizedBox(width: 6),
-                          presenceWidget,
-                        ],
-                        if (autoDndWidget != null) ...[
-                          const SizedBox(width: 6),
-                          autoDndWidget,
-                        ],
-                        if (desktopPeerWidget != null) ...[
-                          const SizedBox(width: 6),
-                          desktopPeerWidget,
-                        ],
-                      ],
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 6),
-                _functionKeysButton(c),
-                const SizedBox(width: 4),
-                accountMenu,
-              ],
-            ),
-            const SizedBox(height: 8),
-            SizedBox(width: double.infinity, child: search),
-          ],
-        ),
-      );
-    }
-
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
       decoration: BoxDecoration(
@@ -1353,14 +1318,12 @@ class _Sidebar extends StatelessWidget {
     required this.onSection,
     this.update,
     this.onUpdate,
-    this.inDrawer = false,
   });
   final _Section section;
   final int missed;
   final int voicemailNew;
   final int pbxAlerts;
   final bool showLive;
-  final bool inDrawer;
 
   /// Chiamate in corso sul PBX (badge neutro: è un'informazione, non un avviso).
   final List<LiveCall> live;
@@ -1456,11 +1419,11 @@ class _Sidebar extends StatelessWidget {
     }
 
     return Container(
-      width: inDrawer ? double.infinity : 228,
+      width: 228,
       padding: const EdgeInsets.fromLTRB(12, 20, 12, 20),
       decoration: BoxDecoration(
         color: c.side,
-        border: inDrawer ? null : Border(right: BorderSide(color: c.border)),
+        border: Border(right: BorderSide(color: c.border)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1606,7 +1569,8 @@ class _ExtensionsViewState extends State<_ExtensionsView> {
   BlfStatus? _blfFilter;
 
   /// Preferenze di vista salvate (ognuna per conto suo, PIANO-AZIONE H).
-  bool get _compact => phone.viewFlag('ext.rows');
+  /// Vista a righe: scelta dall'utente; sempre sul telefono (DESIGN.md §7).
+  bool get _compact => phone.viewFlag('ext.rows') || isPhoneLayout(context);
   String get _sort => phone.viewPref('ext.sort', 'number');
   bool get _byState => phone.viewFlag('ext.byState');
 
@@ -2039,6 +2003,7 @@ class _ExtensionsViewState extends State<_ExtensionsView> {
             ];
           },
         ),
+        if (!isPhoneLayout(context))
         IconButton(
           tooltip: _compact ? tr('Vista a schede') : tr('Vista a righe'),
           style: DrinButtons.iconStyle(
@@ -2146,18 +2111,64 @@ class _ExtensionsViewState extends State<_ExtensionsView> {
       ),
     );
 
+    final phoneLayout = isPhoneLayout(context);
     final grid = Container(
-      margin: EdgeInsets.all(narrow ? 10 : 16),
-      padding: EdgeInsets.all(narrow ? 12 : 16),
-      decoration: BoxDecoration(
-        color: c.surface,
-        border: Border.all(color: c.border),
-        borderRadius: BorderRadius.circular(14),
-      ),
+      margin: phoneLayout ? EdgeInsets.zero : EdgeInsets.all(narrow ? 10 : 16),
+      padding: phoneLayout
+          ? const EdgeInsets.fromLTRB(
+              DrinSpace.s4,
+              DrinSpace.s2,
+              DrinSpace.s4,
+              0,
+            )
+          : EdgeInsets.all(narrow ? 12 : 16),
+      decoration: phoneLayout
+          ? null
+          : BoxDecoration(
+              color: c.surface,
+              border: Border.all(color: c.border),
+              borderRadius: BorderRadius.circular(14),
+            ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (narrow) ...[
+          // Telefono: il titolo è nella barra in alto; qui solo il reparto
+          // (se ce ne sono) e i filtri su una riga che scorre.
+          if (phoneLayout) ...[
+            if (_hasGroups(phone))
+              Padding(
+                padding: const EdgeInsets.only(bottom: DrinSpace.s2),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        _groupTitle(),
+                        overflow: TextOverflow.ellipsis,
+                        style: DrinText.heading.copyWith(color: c.ink),
+                      ),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: openGroupsSheet,
+                      icon: const Icon(Icons.account_tree_outlined, size: 16),
+                      label: Text(tr('Reparti')),
+                    ),
+                  ],
+                ),
+              ),
+            if (controls.isNotEmpty)
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: [
+                    for (final w in controls)
+                      Padding(
+                        padding: const EdgeInsets.only(right: DrinSpace.s1),
+                        child: w,
+                      ),
+                  ],
+                ),
+              ),
+          ] else if (narrow) ...[
             Row(
               children: [
                 Expanded(
@@ -3570,8 +3581,11 @@ class _MiniHudViewState extends State<_MiniHudView> {
 /// Mini-scheda wrap-up dopo la chiusura della chiamata: tag esito rapidi,
 /// nota e promemoria di richiamata 1-clic.
 class _WrapUpCard extends StatefulWidget {
-  const _WrapUpCard({required this.phone});
+  const _WrapUpCard({required this.phone, this.inSheet = false});
   final PhoneController phone;
+
+  /// Nel foglio del telefono: scheda completa, senza ombra.
+  final bool inSheet;
 
   @override
   State<_WrapUpCard> createState() => _WrapUpCardState();
@@ -3636,21 +3650,94 @@ class _WrapUpCardState extends State<_WrapUpCard> {
   Widget build(BuildContext context) {
     final p = widget.phone;
     final w = p.lastEndedWrapUp;
-    if (w == null) return const SizedBox.shrink();
+    if (w == null) {
+      // Salvata o chiusa: il foglio del telefono si chiude da solo.
+      if (widget.inSheet) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) Navigator.maybePop(context);
+        });
+      }
+      return const SizedBox.shrink();
+    }
     final c = context.drin;
     final who = w.name.isNotEmpty && w.name != w.number
         ? '${w.name} · ${w.number}'
         : w.number;
+    // Telefono: una striscia sottile sopra la barra in basso; la scheda
+    // completa si apre in un foglio (non copre mezza pagina).
+    if (isPhoneLayout(context) && !widget.inSheet) {
+      return Material(
+        color: c.surface,
+        elevation: 6,
+        shadowColor: Colors.black26,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(DrinRadius.panel),
+          side: BorderSide(color: c.line),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.only(left: DrinSpace.s3),
+          child: Row(
+            children: [
+              Icon(Icons.fact_check_outlined, size: 18, color: c.primary),
+              const SizedBox(width: DrinSpace.s2),
+              Expanded(
+                child: Text(
+                  who,
+                  overflow: TextOverflow.ellipsis,
+                  style: DrinText.heading.copyWith(color: c.ink),
+                ),
+              ),
+              TextButton(
+                onPressed: () {
+                  p.pinWrapUp();
+                  showModalBottomSheet<void>(
+                    context: context,
+                    isScrollControlled: true,
+                    useSafeArea: true,
+                    showDragHandle: true,
+                    backgroundColor: c.surface,
+                    builder: (ctx) => Padding(
+                      padding: EdgeInsets.only(
+                        bottom: MediaQuery.viewInsetsOf(ctx).bottom,
+                      ),
+                      child: ListenableBuilder(
+                        listenable: p,
+                        builder: (_, _) =>
+                            _WrapUpCard(phone: p, inSheet: true),
+                      ),
+                    ),
+                  );
+                },
+                child: Text(tr('Aggiungi nota')),
+              ),
+              IconButton(
+                tooltip: tr('Chiudi'),
+                onPressed: p.dismissWrapUp,
+                icon: Icon(Icons.close_rounded, size: 18, color: c.muted),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+    Widget group(List<Widget> children) => Wrap(
+      spacing: 6,
+      runSpacing: 6,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: children,
+    );
     return Material(
       color: c.surface,
-      elevation: 10,
+      elevation: widget.inSheet ? 0 : 10,
       shadowColor: Colors.black38,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(DrinRadius.panel),
-        side: BorderSide(color: c.line),
+        side: widget.inSheet ? BorderSide.none : BorderSide(color: c.line),
       ),
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 380),
+        constraints: BoxConstraints(
+          maxWidth: widget.inSheet ? double.infinity : 380,
+        ),
         child: Padding(
           padding: const EdgeInsets.all(DrinSpace.s3),
           child: Column(
@@ -3691,10 +3778,7 @@ class _WrapUpCardState extends State<_WrapUpCard> {
                 ],
               ),
               const SizedBox(height: DrinSpace.s2),
-              Wrap(
-                spacing: 6,
-                runSpacing: 6,
-                children: [
+              group([
                   for (final tag in _tags)
                     ActionChip(
                       label: Text(
@@ -3703,8 +3787,7 @@ class _WrapUpCardState extends State<_WrapUpCard> {
                       ),
                       onPressed: () => _toggleTag(tag),
                     ),
-                ],
-              ),
+              ]),
               const SizedBox(height: DrinSpace.s2),
               TextField(
                 controller: _note,
@@ -3717,11 +3800,7 @@ class _WrapUpCardState extends State<_WrapUpCard> {
                 onSubmitted: (_) => p.saveWrapUpNote(_note.text),
               ),
               const SizedBox(height: DrinSpace.s2),
-              Wrap(
-                spacing: 6,
-                runSpacing: 6,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
+              group([
                   OutlinedButton(
                     onPressed: () => _remind(
                       w.number,
@@ -3750,8 +3829,7 @@ class _WrapUpCardState extends State<_WrapUpCard> {
                     onPressed: () => p.saveWrapUpNote(_note.text),
                     child: Text(tr('Salva')),
                   ),
-                ],
-              ),
+              ]),
             ],
           ),
         ),
