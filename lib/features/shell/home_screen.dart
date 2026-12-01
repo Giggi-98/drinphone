@@ -1037,6 +1037,48 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
             );
           }();
+    final desktopPeerWidget = !p.desktopPeerOnline
+        ? null
+        : Tooltip(
+            message: p.desktopPeerStatusText,
+            child: InkWell(
+              onTap: () {
+                final messenger = ScaffoldMessenger.maybeOf(context);
+                if (messenger == null) return;
+                messenger.showSnackBar(
+                  SnackBar(content: Text(p.desktopPeerStatusText)),
+                );
+              },
+              borderRadius: BorderRadius.circular(DrinRadius.pill),
+              child: Container(
+                height: 36,
+                padding: EdgeInsets.symmetric(
+                  horizontal: phoneLayout ? DrinSpace.s2 : DrinSpace.s3,
+                ),
+                decoration: BoxDecoration(
+                  color: c.primary.withValues(alpha: 0.12),
+                  border: Border.all(color: c.primary.withValues(alpha: 0.4)),
+                  borderRadius: BorderRadius.circular(DrinRadius.pill),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.computer_rounded, size: 15, color: c.primary),
+                    if (!phoneLayout) ...[
+                      const SizedBox(width: 6),
+                      Text(
+                        tr('Desktop'),
+                        style: DrinText.detail.copyWith(
+                          color: c.primary,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          );
     final search = SearchBox(
       phone: p,
       onCall: _call,
@@ -1225,6 +1267,10 @@ class _HomeScreenState extends State<HomeScreen> {
                           const SizedBox(width: 6),
                           autoDndWidget,
                         ],
+                        if (desktopPeerWidget != null) ...[
+                          const SizedBox(width: 6),
+                          desktopPeerWidget,
+                        ],
                       ],
                     ),
                   ),
@@ -1258,6 +1304,10 @@ class _HomeScreenState extends State<HomeScreen> {
           if (autoDndWidget != null) ...[
             const SizedBox(width: 8),
             autoDndWidget,
+          ],
+          if (desktopPeerWidget != null) ...[
+            const SizedBox(width: 8),
+            desktopPeerWidget,
           ],
           // Ricerca e account sempre contro il bordo destro: prima Spacer e
           // Flexible si dividevano lo spazio e, con la ricerca al massimo di

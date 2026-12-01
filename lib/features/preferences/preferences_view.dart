@@ -2010,17 +2010,25 @@ class _FeaturesTabState extends State<_FeaturesTab> {
             ],
           ),
           const SizedBox(height: DrinSpace.s2),
-          SwitchListTile(
-            contentPadding: EdgeInsets.zero,
-            title: Text(tr('Apri CRM automaticamente all’arrivo chiamata')),
-            subtitle: Text(
-              tr(
-                'Se disattivo, compare comunque il pulsante «Apri CRM» nella finestra di chiamata.',
+          if (!Platform.isAndroid)
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text(tr('Apri CRM automaticamente all’arrivo chiamata')),
+              subtitle: Text(
+                tr(
+                  'Se disattivo, compare comunque il pulsante «Apri CRM» nella finestra di chiamata.',
+                ),
               ),
+              value: p.settings.crmAutoOpen,
+              onChanged: (v) => _saveCrm(autoOpen: v),
+            )
+          else
+            Text(
+              tr(
+                'Su mobile la scheda CRM si apre manualmente dal pulsante «Apri CRM» in chiamata per non coprire la schermata di risposta.',
+              ),
+              style: DrinText.detail.copyWith(color: c.muted),
             ),
-            value: p.settings.crmAutoOpen,
-            onChanged: (v) => _saveCrm(autoOpen: v),
-          ),
           const Divider(height: DrinSpace.s5),
           if (Platform.isWindows) ...[
             SwitchListTile(
@@ -2415,12 +2423,14 @@ class _VideoTabState extends State<_VideoTab> {
               ),
               if (_testing) ...[
                 const SizedBox(height: 12),
-                SizedBox(
-                  width: 480,
-                  height: 270,
-                  child: VideoSlot(
-                    surface: p.previewSurface,
-                    label: tr('Video non disponibile su questa piattaforma'),
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 480),
+                  child: AspectRatio(
+                    aspectRatio: 16 / 9,
+                    child: VideoSlot(
+                      surface: p.previewSurface,
+                      label: tr('Video non disponibile su questa piattaforma'),
+                    ),
                   ),
                 ),
               ],
@@ -2450,10 +2460,12 @@ class _VideoTabState extends State<_VideoTab> {
                   Expanded(
                     child: Text(
                       h264
-                          ? tr(
-                              'H264: OpenH264 {v} di Cisco, impronta verificata',
-                              {'v': OpenH264.version},
-                            )
+                          ? (p.openH264 != null
+                                ? tr(
+                                    'H264: OpenH264 {v} di Cisco, impronta verificata',
+                                    {'v': OpenH264.version},
+                                  )
+                                : tr('H264: codec di sistema disponibile'))
                           : p.h264NeedsRestart
                           ? tr('H264: installato, attivo dal prossimo avvio')
                           : tr(

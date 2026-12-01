@@ -921,26 +921,29 @@ class _CallWindowState extends State<CallWindow> {
   }
 
   /// Video remoto e, se attiva, l'anteprima della webcam in un angolo.
-  Widget _video() => Stack(
-    children: [
-      Positioned.fill(
-        child: VideoSlot(
-          surface: p.remoteSurface,
-          label: tr('Video non disponibile su questa piattaforma'),
-        ),
-      ),
-      if (p.settings.video.preview)
-        Positioned(
-          right: 12,
-          bottom: 12,
-          child: SizedBox(
-            width: 200,
-            height: 112,
-            child: VideoSlot(surface: p.previewSurface),
+  Widget _video() {
+    final compact = MediaQuery.sizeOf(context).width < 600;
+    return Stack(
+      children: [
+        Positioned.fill(
+          child: VideoSlot(
+            surface: p.remoteSurface,
+            label: tr('Video non disponibile su questa piattaforma'),
           ),
         ),
-    ],
-  );
+        if (p.settings.video.preview)
+          Positioned(
+            right: 12,
+            bottom: 12,
+            child: SizedBox(
+              width: compact ? 128 : 200,
+              height: compact ? 72 : 112,
+              child: VideoSlot(surface: p.previewSurface),
+            ),
+          ),
+      ],
+    );
+  }
 
   Widget _toolbar(CallEvent call, bool outgoing) {
     final c = context.drin;
@@ -987,6 +990,14 @@ class _CallWindowState extends State<CallWindow> {
         null,
         p.toggleMute,
       ),
+      if (p.speakerAvailable)
+        (
+          p.speakerOn ? Icons.volume_up_rounded : Icons.volume_down_rounded,
+          tr('Vivavoce'),
+          p.speakerOn,
+          null,
+          p.toggleSpeaker,
+        ),
       if (established) ...[
         (
           Icons.pause_rounded,

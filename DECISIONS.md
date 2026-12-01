@@ -6,6 +6,14 @@ aggiungi una voce nuova in cima che cita la vecchia. Il campo chiave è
 
 ---
 
+## 2026-12-01 · Android Video (`PlatformView`), Vivavoce, ScreenPop manuale e rilevamento `DrinPhone Desktop` (`IMPLEMENTATO`, testato su unit/widget test ed emulatore; chiamata video reale e peer desktop su rete reale `DA VALIDARE`)
+Completa le funzioni foreground Android e il rilevamento di istanze `DrinPhone Desktop` registrate sullo stesso interno e server SIP:
+1. **ScreenPop su mobile (`phone_controller.dart`, `preferences_view.dart`):** disattivato l'auto-popup `crmAutoOpen` su Android per non coprire la schermata di risposta all'arrivo della chiamata, mantenendo il pulsante manuale `Apri CRM`.
+2. **Vivavoce e Video Android (`AndroidVideoViewFactory.kt`, `LinphoneSipBridge.kt`, `native_video_view.dart`, `call_window.dart`):** aggiunto `setSpeaker` con pulsante `Vivavoce` nella barra chiamata; reso disponibile il video su Android tramite `PlatformView` (`TextureView` remoto + `org.linphone.mediastream.video.capture.CaptureTextureView` per l'anteprima e "Prova webcam", con controllo runtime `CAMERA`).
+3. **Rilevamento `DrinPhone Desktop` (`peer_presence.dart`, `peer_discovery.dart`, `LinphoneFfiEngine`, `LinphoneSipBridge.kt`, `home_screen.dart`):** sia desktop sia mobile si identificano nei `REGISTER` SIP con `User-Agent` `0.1.0-desktop|mobile` e parametri `x-dp`/`x-dp-id` (hash SHA-256 breve di `installId`). Il rilevamento combina SIP `SUBSCRIBE Event: reg` (`application/reginfo+xml`, stop automatico su `489 Bad Event` / `4xx` senza retry) e discovery UDP locale `PeerDiscovery` (porta `47832`, solo `accountPeerHash = SHA-256(username@host)` senza credenziali né numeri in chiaro).
+   - **Scartato:** inviare `SIP MESSAGE` di sonda verso il proprio interno perché sui centralini con telefoni fissi collegati allo stesso interno può mostrare notifiche/popup sullo schermo dei telefoni hardware o ricevere `405`.
+   - **Da rivedere se:** in futuro il gateway Econnet o il proxy SIP centralizzerà i binding registrati esponendo via HTTPS la lista device dell'interno anche su reti mobili 4G/5G quando il PBX non supporta RFC 3680.
+
 ## 2026-12-01 · Android ScreenPop (`drinphone/platform`) e link telefonici in ingresso (`tel:`, `callto:`, `sip:`, `sips:`) (`IMPLEMENTATO`, testato su unit test ed emulatore per Intent `tel:`; flusso completo browser/CRM su telefono `DA VALIDARE`)
 Porta su Android click-to-call in ingresso e apertura scheda CRM senza plugin esterni di launcher:
 1. **Canale `drinphone/platform` (`MainActivity.kt`, `screen_pop.dart`, `main.dart`):** `openAndroidScreenPopUrl` registrato tramite `registerScreenPopOpener` invoca `openUrl` su `MethodChannel('drinphone/platform')`. `MainActivity.openExternalUrl` rivalida schema `http`/`https` + host non vuoto (<= 2048 caratteri) e avvia `Intent.ACTION_VIEW` con `CATEGORY_BROWSABLE` gestendo `ActivityNotFoundException`.

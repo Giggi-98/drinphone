@@ -1,6 +1,8 @@
 // Porta astratta verso il motore SIP. La UI e i controller vedono solo questi
 // tipi; un solo adattatore (linphone_ffi_engine.dart) conosce liblinphone.
 
+import 'peer_presence.dart';
+
 enum SipTransport { udp, tcp, tls }
 
 /// Pulsante Registra: `auto` = codice del PBX letto dalle API (Yeastar
@@ -331,6 +333,13 @@ abstract class SipEngine {
   Stream<CallEvent> get calls;
   Stream<BlfEvent> get dialogs;
 
+  /// Istanze DrinPhone rilevate sullo stesso interno via SIP (`Event: reg`, RFC 3680).
+  Stream<List<PeerClientInfo>> get peerClients => const Stream.empty();
+
+  /// Imposta ruolo (`desktop` | `mobile`) e impronta dell'istanza nel `User-Agent`
+  /// e nei parametri del Contact di registrazione.
+  Future<void> setPeerIdentity({required String role, required String peerId}) async {}
+
   /// Avvia il motore. [dataDir] è privata dell'app; [debug] abilita il log
   /// completo del motore (SIP incluso) su file in `logDir`.
   Future<String> start({
@@ -411,6 +420,12 @@ abstract class SipEngine {
     String? playback,
     String? ringer,
   });
+
+  /// Se la piattaforma supporta la commutazione rapida altoparlante/vivavoce.
+  bool get speakerAvailable => false;
+
+  /// Attiva o disattiva il vivavoce durante la chiamata.
+  Future<bool> setSpeaker(bool enabled) async => false;
 
   /// Regola il guadagno in dB di microfono e riproduzione (-10..+15 dB).
   Future<void> setAudioGains({double micDb = 0, double playbackDb = 0}) async {}

@@ -7,6 +7,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.view.TextureView
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import io.flutter.plugin.common.BinaryMessenger
@@ -31,6 +32,7 @@ import org.linphone.core.Privacy
 import org.linphone.core.RegistrationState
 import org.linphone.core.SubscriptionState
 import org.linphone.core.TransportType
+import org.linphone.mediastream.video.capture.CaptureTextureView
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -62,10 +64,18 @@ class LinphoneSipBridge(
 
     private val accounts = mutableMapOf<String, Account>()
     private val accountHosts = mutableMapOf<String, String>()
+    private val accountAors = mutableMapOf<String, String>()
+    private val accountRegisterable = mutableMapOf<String, Boolean>()
     private val calls = mutableMapOf<Long, Call>()
     private val callDirections = mutableMapOf<Long, String>()
     private val subscriptions = mutableMapOf<String, Event>()
+    private val regSubscriptions = mutableMapOf<String, Event>()
+    private val regUnsupported = mutableSetOf<String>()
+    private var peerRole: String = "mobile"
+    private var peerId: String = ""
     private var pendingPermissionAction: ((Boolean) -> Unit)? = null
+    private var remoteVideoView: TextureView? = null
+    private var previewVideoView: CaptureTextureView? = null
 
     init {
         CallForegroundService.actionListener = this
@@ -120,6 +130,10 @@ class LinphoneSipBridge(
                     "message" to message,
                 )
             )
+            when (status) {
+                "ok" -> mainHandler.post { watchOwnReg(id) }
+                "cleared", "failed" -> mainHandler.post { dropRegSubscription(id) }
+            }
         }
 
         override fun onCallStateChanged(
@@ -221,6 +235,17 @@ class LinphoneSipBridge(
                 }
                 return
             }
+            if (notifiedEvent == "reg") {
+                val accountId = regAccountOf(linphoneEvent) ?: return
+                emit(
+                    mapOf(
+                        "type" to "notifyReg",
+                        "accountId" to accountId,
+                        "xml" to (body?.utf8Text ?: ""),
+                    )
+                )
+                return
+            }
             if (notifiedEvent != "dialog") return
             val target = subscriptionTargetOf(linphoneEvent) ?: return
             emit(
@@ -237,6 +262,23 @@ class LinphoneSipBridge(
             linphoneEvent: Event,
             state: SubscriptionState?,
         ) {
+            val regId = regAccountOf(linphoneEvent)
+            if (regId != null) {
+                if (state != SubscriptionState.Terminated && state != SubscriptionState.Error) return
+                val reason = linphoneEvent.reason.toString().lowercase(Locale.US)
+                if (reason.contains("badevent") ||
+                    reason.contains("forbidden") ||
+                    reason.contains("methodnotallowed") ||
+                    reason.contains("notimplemented") ||
+                    reason.contains("notfound") ||
+                    reason.contains("declined")
+                ) {
+                    regUnsupported.add(regId)
+                }
+                regSubscriptions.remove(regId)
+                emit(mapOf("type" to "regSubEnded", "accountId" to regId))
+                return
+            }
             val target = subscriptionTargetOf(linphoneEvent) ?: return
             if (state != SubscriptionState.Terminated && state != SubscriptionState.Error) return
             subscriptions.remove(target)
@@ -262,6 +304,11 @@ class LinphoneSipBridge(
     private fun subscriptionTargetOf(ev: Event): String? {
         val ptr = ev.nativePointer
         return subscriptions.entries.firstOrNull { it.value.nativePointer == ptr }?.key
+    }
+
+    private fun regAccountOf(ev: Event): String? {
+        val ptr = ev.nativePointer
+        return regSubscriptions.entries.firstOrNull { it.value.nativePointer == ptr }?.key
     }
 
     fun onRequestPermissionsResult(
@@ -315,6 +362,12 @@ class LinphoneSipBridge(
                     result.success(null)
                 }
                 "setAccounts" -> handleSetAccounts(call, result)
+                "setPeerIdentity" -> {
+                    peerRole = (call.argument<String>("role") ?: "mobile").ifEmpty { "mobile" }
+                    peerId = call.argument<String>("peerId") ?: ""
+                    core?.setUserAgent("DrinPhone", "0.1.0-$peerRole")
+                    result.success(null)
+                }
                 "setCallOptions" -> handleSetCallOptions(call, result)
                 "dial" -> handleDial(call, result)
                 "answer" -> handleAnswer(call, result)
@@ -382,6 +435,7 @@ class LinphoneSipBridge(
                 "callAudioMetrics" -> handleCallAudioMetrics(call, result)
                 "getSnapshot" -> result.success(buildSnapshot(reloadAudio = call.argument<Boolean>("reload") ?: false))
                 "setAudioDevices" -> handleSetAudioDevices(call, result)
+                "setSpeaker" -> result.success(handleSetSpeaker(call.argument<Boolean>("enabled") ?: false))
                 "setAudioGains" -> {
                     val micDb = (call.argument<Number>("micDb")?.toFloat() ?: 0f).coerceIn(-10f, 15f)
                     val playDb = (call.argument<Number>("playbackDb")?.toFloat() ?: 0f).coerceIn(-10f, 15f)
@@ -411,8 +465,19 @@ class LinphoneSipBridge(
                 "setVideo" -> handleSetVideo(call, result)
                 "setCameraPreview" -> {
                     val on = call.argument<Boolean>("on") ?: false
-                    core?.isVideoPreviewEnabled = on
-                    result.success(null)
+                    if (!on) {
+                        core?.isVideoPreviewEnabled = false
+                        result.success(null)
+                    } else {
+                        ensureCameraPermission { granted ->
+                            if (granted) {
+                                core?.usePreviewWindow(true)
+                                previewVideoView?.let { core?.nativePreviewWindowId = it }
+                                core?.isVideoPreviewEnabled = true
+                            }
+                            result.success(null)
+                        }
+                    }
                 }
                 "setCallVideo" -> {
                     val id = (call.argument<Number>("id"))?.toLong() ?: 0L
@@ -452,7 +517,7 @@ class LinphoneSipBridge(
 
         val c = factory.createCore(null, null, activity.applicationContext)
         c.addListener(coreListener)
-        c.setUserAgent("DrinPhone", "0.1.0")
+        c.setUserAgent("DrinPhone", "0.1.0-$peerRole")
         val transports = c.transports
         transports.udpPort = -1
         transports.tcpPort = -1
@@ -460,9 +525,77 @@ class LinphoneSipBridge(
         c.transports = transports
         c.isVideoCaptureEnabled = false
         c.isVideoDisplayEnabled = false
+        c.usePreviewWindow(true)
+        remoteVideoView?.let { c.nativeVideoWindowId = it }
+        previewVideoView?.let { c.nativePreviewWindowId = it }
         c.start()
         core = c
         result.success(c.version)
+    }
+
+    fun setRemoteVideoView(view: TextureView) {
+        remoteVideoView = view
+        core?.nativeVideoWindowId = view
+    }
+
+    fun clearRemoteVideoView(view: TextureView) {
+        if (remoteVideoView === view) remoteVideoView = null
+        val c = core ?: return
+        if (c.nativeVideoWindowId === view) c.nativeVideoWindowId = null
+    }
+
+    fun setPreviewVideoView(view: CaptureTextureView) {
+        previewVideoView = view
+        core?.usePreviewWindow(true)
+        core?.nativePreviewWindowId = view
+    }
+
+    fun clearPreviewVideoView(view: CaptureTextureView) {
+        if (previewVideoView === view) previewVideoView = null
+        val c = core ?: return
+        if (c.nativePreviewWindowId === view) c.nativePreviewWindowId = null
+    }
+
+    private fun ensureCameraPermission(onReady: (Boolean) -> Unit) {
+        val granted = ContextCompat.checkSelfPermission(
+            activity,
+            Manifest.permission.CAMERA,
+        ) == PackageManager.PERMISSION_GRANTED
+        if (granted) {
+            onReady(true)
+            return
+        }
+        pendingPermissionAction?.invoke(false)
+        pendingPermissionAction = { _ ->
+            onReady(
+                ContextCompat.checkSelfPermission(
+                    activity,
+                    Manifest.permission.CAMERA,
+                ) == PackageManager.PERMISSION_GRANTED,
+            )
+        }
+        ActivityCompat.requestPermissions(activity, arrayOf(Manifest.permission.CAMERA), REQ_CALL_PERMISSIONS)
+    }
+
+    private fun handleSetSpeaker(enabled: Boolean): Boolean {
+        val c = core ?: return false
+        val playback = c.extendedAudioDevices.filter {
+            (it.capabilities.toInt() and AudioDevice.Capabilities.CapabilityPlay.toInt()) != 0
+        }
+        val target = if (enabled) {
+            playback.firstOrNull { it.type == AudioDevice.Type.Speaker }
+        } else {
+            playback.firstOrNull {
+                it.type == AudioDevice.Type.Bluetooth ||
+                    it.type == AudioDevice.Type.BluetoothA2DP ||
+                    it.type == AudioDevice.Type.Headset ||
+                    it.type == AudioDevice.Type.Headphones
+            } ?: playback.firstOrNull { it.type == AudioDevice.Type.Earpiece }
+                ?: playback.firstOrNull { it.type != AudioDevice.Type.Speaker }
+        } ?: return false
+        c.outputAudioDevice = target
+        c.currentCall?.outputAudioDevice = target
+        return true
     }
 
     private fun handleSetAccounts(call: MethodCall, result: MethodChannel.Result) {
@@ -476,6 +609,9 @@ class LinphoneSipBridge(
         }
         accounts.clear()
         accountHosts.clear()
+        accountAors.clear()
+        accountRegisterable.clear()
+        regUnsupported.clear()
         c.clearAccounts()
         c.clearAllAuthInfo()
 
@@ -531,6 +667,8 @@ class LinphoneSipBridge(
             }
             params.transport = transport
             params.isRegisterEnabled = registerEnabled
+            params.addContactUriParameter("x-dp", peerRole)
+            if (peerId.isNotEmpty()) params.addContactUriParameter("x-dp-id", peerId)
             if (expires > 0) params.expires = expires
             if (hideCallerId) params.privacy = Privacy.Id.toInt()
             if (proxy.isNotEmpty()) {
@@ -561,6 +699,8 @@ class LinphoneSipBridge(
             c.addAccount(acc)
             accounts[id] = acc
             accountHosts[id] = host
+            accountAors[id] = "sip:${encodeSipUser(username)}@$host"
+            accountRegisterable[id] = registerEnabled
             if (index == 0) c.defaultAccount = acc
         }
         result.success(null)
@@ -884,6 +1024,9 @@ class LinphoneSipBridge(
         val quality = call.argument<String>("quality") ?: "medium"
         c.isVideoCaptureEnabled = enabled
         c.isVideoDisplayEnabled = enabled
+        c.usePreviewWindow(true)
+        remoteVideoView?.let { c.nativeVideoWindowId = it }
+        previewVideoView?.let { c.nativePreviewWindowId = it }
         val (defName, kbps) = when (quality) {
             "low" -> "vga" to 800
             "high" -> "1080p" to 3500
@@ -935,11 +1078,38 @@ class LinphoneSipBridge(
         params.recordFile = File(dir, "$stamp-$safe.mkv").absolutePath
     }
 
+    private fun watchOwnReg(accountId: String) {
+        val c = core ?: return
+        if (regUnsupported.contains(accountId) ||
+            regSubscriptions.containsKey(accountId) ||
+            accountRegisterable[accountId] != true
+        ) {
+            return
+        }
+        val aor = accountAors[accountId] ?: return
+        val addr = Factory.instance().createAddress(sipAddressFor(aor)) ?: return
+        val ev = c.createSubscribe(addr, "reg", 300) ?: return
+        ev.addCustomHeader("Accept", "application/reginfo+xml")
+        regSubscriptions[accountId] = ev
+        ev.sendSubscribe(null)
+    }
+
+    private fun dropRegSubscription(accountId: String) {
+        val ev = regSubscriptions.remove(accountId) ?: return
+        try {
+            ev.terminate()
+        } catch (_: Throwable) {}
+        emit(mapOf("type" to "regSubEnded", "accountId" to accountId))
+    }
+
     private fun dropSubscriptions() {
         for (ev in subscriptions.values.toList()) {
             ev.terminate()
         }
         subscriptions.clear()
+        for (id in regSubscriptions.keys.toList()) {
+            dropRegSubscription(id)
+        }
     }
 
     private fun encodeSipUser(user: String): String {

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 
 import 'dialog_info.dart';
+import 'peer_presence.dart';
 import 'sip_engine.dart';
 
 /// Adattatore [SipEngine] per Android basato su `linphone-sdk-android` (AAR)
@@ -26,6 +27,10 @@ class LinphoneAndroidEngine implements SipEngine {
   final _calls = StreamController<CallEvent>.broadcast();
   final _dialogs = StreamController<BlfEvent>.broadcast();
   final _audioDevicesChanged = StreamController<bool>.broadcast();
+  final _peerClients = StreamController<List<PeerClientInfo>>.broadcast();
+  String _peerRole = 'mobile';
+  String _peerId = '';
+  final _regPeers = <String, List<PeerClientInfo>>{};
 
   StreamSubscription<dynamic>? _eventSub;
   bool _started = false;
@@ -60,6 +65,23 @@ class LinphoneAndroidEngine implements SipEngine {
   Stream<BlfEvent> get dialogs => _dialogs.stream;
   @override
   Stream<bool> get audioDevicesChanged => _audioDevicesChanged.stream;
+  @override
+  Stream<List<PeerClientInfo>> get peerClients => _peerClients.stream;
+
+  @override
+  Future<void> setPeerIdentity({
+    required String role,
+    required String peerId,
+  }) async {
+    _peerRole = role;
+    _peerId = peerId;
+    if (_started) {
+      await _method.invokeMethod<void>('setPeerIdentity', {
+        'role': role,
+        'peerId': peerId,
+      });
+    }
+  }
 
   @override
   Future<String> start({
@@ -75,6 +97,10 @@ class LinphoneAndroidEngine implements SipEngine {
       'debug': debug,
     });
     _started = true;
+    await _method.invokeMethod<void>('setPeerIdentity', {
+      'role': _peerRole,
+      'peerId': _peerId,
+    });
     if (_recordingDir.isNotEmpty) {
       await _method.invokeMethod<void>('setRecordingDir', {
         'dir': _recordingDir,
@@ -160,6 +186,18 @@ class LinphoneAndroidEngine implements SipEngine {
         final tracker = _subTrackers.putIfAbsent(target, DialogInfoTracker.new);
         final xml = (map['xml'] as String?) ?? '';
         _dialogs.add(BlfEvent(target, tracker.apply(xml)));
+      case 'notifyReg':
+        final accountId = (map['accountId'] as String?) ?? 'main';
+        final xml = (map['xml'] as String?) ?? '';
+        _regPeers[accountId] = parseReginfoXml(
+          xml,
+          accountId: accountId,
+          selfPeerId: _peerId,
+        );
+        _emitPeers();
+      case 'regSubEnded':
+        final accountId = (map['accountId'] as String?) ?? 'main';
+        if (_regPeers.remove(accountId) != null) _emitPeers();
       case 'subEnded':
         final target = map['target'] as String?;
         if (target == null) return;
@@ -339,6 +377,18 @@ class LinphoneAndroidEngine implements SipEngine {
   }
 
   @override
+  bool get speakerAvailable => true;
+
+  @override
+  Future<bool> setSpeaker(bool enabled) async {
+    final ok = await _method.invokeMethod<bool>('setSpeaker', {
+      'enabled': enabled,
+    });
+    if (ok == true) await _refreshSnapshot(reload: false);
+    return ok ?? false;
+  }
+
+  @override
   Future<void> setAudioGains({double micDb = 0, double playbackDb = 0}) =>
       _method.invokeMethod<void>('setAudioGains', {
         'micDb': micDb,
@@ -496,12 +546,23 @@ class LinphoneAndroidEngine implements SipEngine {
     }
   }
 
+  void _emitPeers() {
+    if (_peerClients.isClosed) return;
+    _peerClients.add([
+      for (final list in _regPeers.values) ...list,
+    ]);
+  }
+
   void _dropLocalSubscriptions() {
     _subQueue.clear();
     _subTimer?.cancel();
     _subTimer = null;
     _watchedTargets.clear();
     _subTrackers.clear();
+    if (_regPeers.isNotEmpty) {
+      _regPeers.clear();
+      _emitPeers();
+    }
   }
 
   @override
@@ -518,6 +579,7 @@ class LinphoneAndroidEngine implements SipEngine {
     await _transfers.close();
     await _calls.close();
     await _dialogs.close();
+    await _peerClients.close();
     await _audioDevicesChanged.close();
   }
 }

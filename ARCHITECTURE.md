@@ -76,8 +76,16 @@ spikes/f0a/                         spike F0-A (non prodotto)
   `CAMERA`/`BLUETOOTH_CONNECT`/`POST_NOTIFICATIONS` richiesti su `dial`/`answer`, snapshot sincrono
   dispositivi/codec e riuso di `DialogInfoTracker` lato Dart per BLF. Durante squillo o
   chiamata attiva avvia `CallForegroundService` (`exported="false"`, `phoneCall|microphone`)
-  con notifica persistente (`Rispondi`/`Rifiuta`/`Riaggancia`). Video
-  renderizzato Android (`SurfaceTexture`) e wake-up FCM ad app terminata (`F4`) non ancora implementati.
+  con notifica persistente (`Rispondi`/`Rifiuta`/`Riaggancia`) e commutazione vivavoce (`setSpeaker`). Video
+  renderizzato Android tramite `PlatformView` (`AndroidVideoViewFactory`: `TextureView`
+  remoto + `CaptureTextureView` anteprima). Wake-up FCM ad app terminata (`F4`) e `Telecom`
+  `ConnectionService` non ancora implementati.
+- **Rilevamento peer `DrinPhone Desktop`** (`IMPLEMENTATO`, `DA VALIDARE` su PC + telefono sulla stessa rete/PBX) —
+  identità piattaforma non-PII in SIP (`User-Agent` `0.1.0-desktop|mobile`, parametri
+  `x-dp` e `x-dp-id`), subscription opzionale RFC 3680 `Event: reg` (`reginfo+xml`,
+  parser `peer_presence.dart` con stop automatico su `489`/`403`) più discovery UDP locale
+  `PeerDiscovery` (`239.255.77.88:47832` + broadcast, solo SHA-256 `accountPeerHash`) per PBX
+  senza RFC 3680; badge `Desktop` in `_topBar`.
 - **Macchina a stati chiamata** — `CallPhase`: incoming / outgoing / active /
   paused / ended / error, mappata dagli stati `LinphoneCallState`; `Released` libera
   il puntatore. **Chiamata senza audio** (`IMPLEMENTATO`, `DA VALIDARE` sul PBX):

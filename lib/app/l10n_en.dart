@@ -1105,4 +1105,12 @@ const en = <String, String>{
   'Attiva automaticamente lo stato scelto sul PBX fuori orario o in pausa e ripristina allo scadere.':
       'Automatically sets the selected PBX status during off-hours or breaks and restores it afterwards.',
   'Stato PBX': 'PBX status',
+  'Vivavoce': 'Speaker',
+  'Su mobile la scheda CRM si apre manualmente dal pulsante «Apri CRM» in chiamata per non coprire la schermata di risposta.':
+      'On mobile, CRM pages open manually via the «Open CRM» button in a call so they do not cover the incoming call screen.',
+  'H264: codec di sistema disponibile': 'H264: system codec available',
+  'Desktop': 'Desktop',
+  'rete locale': 'local network',
+  'DrinPhone Desktop collegato su questo interno ({s})':
+      'DrinPhone Desktop connected on this extension ({s})',
 };

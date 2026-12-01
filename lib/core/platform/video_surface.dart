@@ -215,11 +215,18 @@ class _VideoThread {
 }
 
 class VideoSurface {
-  VideoSurface._(this.handle, this._owner);
+  VideoSurface._(
+    this.handle,
+    this._owner, {
+    this.isAndroidView = false,
+    this.isPreview = false,
+  });
 
-  /// HWND come intero (0 = nessuna).
+  /// HWND come intero su Windows (0 = nessuna / vista Android).
   final int handle;
   final int _owner;
+  final bool isAndroidView;
+  final bool isPreview;
   (int, int, int, int)? _last;
 
   // Classe della finestra del runner Flutter (windows/runner/win32_window.cpp).
@@ -229,9 +236,16 @@ class VideoSurface {
   static const _swpNoOwnerZOrder = 0x200;
   static const _swpAsync = 0x4000;
 
-  /// Null fuori da Windows o se la finestra dell'app non si trova.
+  /// Su Android usa Flutter `PlatformView` (`TextureView` / `CaptureTextureView`),
+  /// su Windows una finestra nativa child HWND; null su altre piattaforme.
   /// [owner] = finestra proprietaria (0 = quella dell'app).
-  static Future<VideoSurface?> create({int owner = 0}) async {
+  static Future<VideoSurface?> create({
+    int owner = 0,
+    bool preview = false,
+  }) async {
+    if (Platform.isAndroid) {
+      return VideoSurface._(0, 0, isAndroidView: true, isPreview: preview);
+    }
     if (!Platform.isWindows) return null;
     if (owner == 0) {
       owner = using(
@@ -249,7 +263,7 @@ class VideoSurface {
   /// Posizione in pixel fisici relativa all'area client della finestra
   /// dell'app; convertita in coordinate di schermo (segue gli spostamenti).
   void place(int x, int y, int w, int h) {
-    if (!Platform.isWindows) return;
+    if (isAndroidView || !Platform.isWindows) return;
     final (sx, sy) = using((a) {
       final p = a<_Point>()
         ..ref.x = x
@@ -274,13 +288,13 @@ class VideoSurface {
 
   /// Nascosta (asincrono: la finestra è del thread video).
   void hide() {
-    if (!Platform.isWindows) return;
+    if (isAndroidView || !Platform.isWindows) return;
     _last = null;
     _Win32Video.showAsync(handle, 0);
   }
 
   void destroy() {
-    if (!Platform.isWindows) return;
+    if (isAndroidView || !Platform.isWindows) return;
     _VideoThread.instance.destroy(handle);
   }
 }

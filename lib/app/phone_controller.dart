@@ -10,8 +10,10 @@ import '../core/contacts/personal_contacts.dart';
 import '../core/platform/audio_player.dart';
 import '../core/platform/global_hotkeys.dart';
 import '../core/platform/mic_busy_monitor.dart';
+import '../core/platform/peer_discovery.dart';
 import '../core/platform/screen_pop.dart';
 import '../core/recall_reminders.dart';
+import '../core/sip/peer_presence.dart';
 import 'l10n.dart';
 import 'theme.dart' show DrinScale, appThemeMode, appZoom;
 import '../core/pbx/pbx_cache.dart';
@@ -50,6 +52,7 @@ class PhoneController extends ChangeNotifier {
     this.reminderStore,
     this.screenPopOpener,
     this.externalMicBusyProbe,
+    this.peerDiscovery,
     DateTime Function()? clock,
     YeastarApi Function(ApiCredentials)? apiFactory,
     AudioBackend? audioBackend,
@@ -72,6 +75,9 @@ class PhoneController extends ChangeNotifier {
 
   /// Probe iniettabile nei test per simulare microfono occupato su Windows.
   final bool Function()? externalMicBusyProbe;
+
+  /// Discovery opzionale in LAN/VPN per rilevare istanze DrinPhone gemelle.
+  final PeerDiscovery? peerDiscovery;
 
   final DateTime Function() _clock;
 
@@ -216,7 +222,55 @@ class PhoneController extends ChangeNotifier {
 
   DateTime? get callConnectedAt => _meta[call?.id]?.connected;
   bool muted = false;
+  bool speakerOn = false;
   String? notice;
+
+  bool get speakerAvailable => _engine.speakerAvailable;
+
+  List<PeerClientInfo> _sipPeers = const [];
+  List<PeerClientInfo> _lanPeers = const [];
+
+  /// Istanze `DrinPhone Desktop` rilevate sullo stesso interno e server SIP.
+  List<PeerClientInfo> get activeDesktopPeers {
+    final okIds = {
+      for (final a in settings.accounts)
+        if (registrations[a.id]?.status == RegistrationStatus.ok) a.id,
+    };
+    if (okIds.isEmpty) return const [];
+    final byKey = <String, PeerClientInfo>{};
+    for (final peer in [..._sipPeers, ..._lanPeers]) {
+      if (peer.role != PeerRole.desktop || !okIds.contains(peer.accountId)) {
+        continue;
+      }
+      final key = peer.peerId.isNotEmpty
+          ? '${peer.accountId}|${peer.peerId}'
+          : '${peer.accountId}|${peer.source.name}';
+      final prev = byKey[key];
+      if (prev == null || peer.source == PeerSource.sipReginfo) {
+        byKey[key] = peer;
+      }
+    }
+    return List.unmodifiable(byKey.values);
+  }
+
+  /// True se risulta registrato almeno un `DrinPhone Desktop` sullo stesso
+  /// interno e server SIP (via RFC 3680 o discovery su rete locale).
+  bool get desktopPeerOnline => activeDesktopPeers.isNotEmpty;
+
+  String get desktopPeerStatusText {
+    final peers = activeDesktopPeers;
+    if (peers.isEmpty) return '';
+    final hasSip = peers.any((p) => p.source == PeerSource.sipReginfo);
+    final hasLan = peers.any((p) => p.source == PeerSource.lanPeer);
+    final src = switch ((hasSip, hasLan)) {
+      (true, true) => 'SIP · ${tr('rete locale')}',
+      (true, false) => 'SIP',
+      _ => tr('rete locale'),
+    };
+    return tr('DrinPhone Desktop collegato su questo interno ({s})', {
+      's': src,
+    });
+  }
 
   /// Stato BLF per numero interno; assente = sconosciuto.
   final blf = <String, BlfEvent>{};
@@ -270,6 +324,24 @@ class PhoneController extends ChangeNotifier {
         unawaited(syncAudioDevicesAfterChange());
       }),
     );
+    _subs.add(
+      _engine.peerClients.listen((list) {
+        _sipPeers = list;
+        notifyListeners();
+      }),
+    );
+    final peerRole = Platform.isAndroid ? 'mobile' : 'desktop';
+    final peerId = peerFingerprint(installId);
+    if (peerDiscovery != null) {
+      _subs.add(
+        peerDiscovery!.peers.listen((list) {
+          _lanPeers = list;
+          notifyListeners();
+        }),
+      );
+      unawaited(peerDiscovery!.start(role: peerRole, peerId: peerId));
+    }
+    await _engine.setPeerIdentity(role: peerRole, peerId: peerId);
     h264Installed = await openH264?.verified() ?? false;
     try {
       engineVersion = await _engine.start(
@@ -1178,6 +1250,9 @@ class PhoneController extends ChangeNotifier {
     connections.clear();
     selectedGroup = null;
     registrations.clear();
+    _sipPeers = const [];
+    _lanPeers = const [];
+    _syncPeerDiscovery();
     if (loggedIn) {
       _blfByProfile[settings.profileId] = {
         ..._staleBlf,
@@ -1241,14 +1316,16 @@ class PhoneController extends ChangeNotifier {
   Future<void> attachVideoSurfaces() async {
     if (engineError != null || remoteSurface != null) return;
     final remote = await VideoSurface.create();
-    final preview = await VideoSurface.create();
+    final preview = await VideoSurface.create(preview: true);
     if (remote == null || preview == null) return;
     remoteSurface = remote;
     previewSurface = preview;
-    await _engine.setVideoWindows(
-      remote: remote.handle,
-      preview: preview.handle,
-    );
+    if (!remote.isAndroidView) {
+      await _engine.setVideoWindows(
+        remote: remote.handle,
+        preview: preview.handle,
+      );
+    }
     notifyListeners();
   }
 
@@ -2739,6 +2816,15 @@ class PhoneController extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> toggleSpeaker() async {
+    if (!speakerAvailable) return;
+    final next = !speakerOn;
+    if (await _engine.setSpeaker(next)) {
+      speakerOn = next;
+      notifyListeners();
+    }
+  }
+
   void clearNotice() {
     notice = null;
     notifyListeners();
@@ -2762,8 +2848,25 @@ class PhoneController extends ChangeNotifier {
           ?.host;
       blf.removeWhere((k, _) => host != null && k.endsWith('@$host'));
       _blfUpdatedAt.removeWhere((k, _) => host != null && k.endsWith('@$host'));
+      _sipPeers = _sipPeers
+          .where((p) => p.accountId != e.accountId)
+          .toList();
     }
+    _syncPeerDiscovery();
     notifyListeners();
+  }
+
+  void _syncPeerDiscovery() {
+    final pd = peerDiscovery;
+    if (pd == null) return;
+    pd.updateAccounts([
+      for (final a in settings.accounts)
+        if (registrations[a.id]?.status == RegistrationStatus.ok)
+          RegisteredPeerAccount(
+            accountId: a.id,
+            accountHash: accountPeerHash(a.username, a.host),
+          ),
+    ]);
   }
 
   void _onDialog(BlfEvent e) {
@@ -2870,7 +2973,11 @@ class PhoneController extends ChangeNotifier {
         final tone = _engine.callWaitingTonePath();
         if (tone != null) unawaited(_engine.playLocalSound(tone));
       }
-      if (settings.crmAutoOpen && e.remoteNumber.isNotEmpty) {
+      // Su smartphone l'apertura automatica del browser coprirebbe la schermata di risposta:
+      // resta disponibile il pulsante manuale "Apri CRM" nella finestra di chiamata.
+      if (!Platform.isAndroid &&
+          settings.crmAutoOpen &&
+          e.remoteNumber.isNotEmpty) {
         unawaited(openScreenPop(e.remoteNumber, name: e.remoteName));
       }
     }
@@ -2904,6 +3011,10 @@ class PhoneController extends ChangeNotifier {
         if (muted) {
           muted = false;
           _engine.setMicMuted(false);
+        }
+        if (speakerOn) {
+          speakerOn = false;
+          if (speakerAvailable) unawaited(_engine.setSpeaker(false));
         }
       }
     } else {
@@ -3050,6 +3161,7 @@ class PhoneController extends ChangeNotifier {
     }
     await echoTester.stop();
     await mediaPlayer.stop();
+    await peerDiscovery?.dispose();
     for (final c in connections) {
       await c.stop();
     }
@@ -3067,6 +3179,7 @@ class PhoneController extends ChangeNotifier {
     _watchdog?.cancel();
     echoTester.dispose();
     mediaPlayer.dispose();
+    if (peerDiscovery != null) unawaited(peerDiscovery!.dispose());
     for (final c in connections) {
       c.stop();
     }

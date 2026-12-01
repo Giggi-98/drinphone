@@ -1,6 +1,8 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show StandardMessageCodec;
 
 import '../../core/platform/video_surface.dart';
 
@@ -40,7 +42,7 @@ class _VideoSlotState extends State<VideoSlot> {
   void _place() {
     final s = widget.surface;
     final box = context.findRenderObject() as RenderBox?;
-    if (s == null || box == null || !box.hasSize) return;
+    if (s == null || s.isAndroidView || box == null || !box.hasSize) return;
     final dpr = View.of(context).devicePixelRatio;
     // Con la scala dell'interfaccia (DrinScaled) anche la misura va
     // trasformata, non solo l'origine.
@@ -70,15 +72,26 @@ class _VideoSlotState extends State<VideoSlot> {
   }
 
   @override
-  Widget build(BuildContext context) => ColoredBox(
-    color: Colors.black,
-    child: widget.surface == null && widget.label.isNotEmpty
-        ? Center(
-            child: Text(
-              widget.label,
-              style: const TextStyle(color: Colors.white70),
-            ),
-          )
-        : const SizedBox.expand(),
-  );
+  Widget build(BuildContext context) {
+    final s = widget.surface;
+    if (s != null && s.isAndroidView && Platform.isAndroid) {
+      return AndroidView(
+        viewType: s.isPreview
+            ? 'drinphone/video_preview'
+            : 'drinphone/video_remote',
+        creationParamsCodec: const StandardMessageCodec(),
+      );
+    }
+    return ColoredBox(
+      color: Colors.black,
+      child: s == null && widget.label.isNotEmpty
+          ? Center(
+              child: Text(
+                widget.label,
+                style: const TextStyle(color: Colors.white70),
+              ),
+            )
+          : const SizedBox.expand(),
+    );
+  }
 }

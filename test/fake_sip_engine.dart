@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:drinphone/core/sip/peer_presence.dart';
 import 'package:drinphone/core/sip/sip_engine.dart';
 
 /// Motore finto per i test: registra le chiamate ricevute ed emette eventi a comando.
@@ -12,6 +13,9 @@ class FakeSipEngine implements SipEngine {
   final voicemailCtl = StreamController<VoicemailEvent>.broadcast(sync: true);
   final transfersCtl = StreamController<bool>.broadcast(sync: true);
   final devicesChangedCtl = StreamController<bool>.broadcast(sync: true);
+  final peerClientsCtl = StreamController<List<PeerClientInfo>>.broadcast(
+    sync: true,
+  );
   Set<String> watched = {};
   final log = <String>[];
   SipAccount? registered;
@@ -28,6 +32,18 @@ class FakeSipEngine implements SipEngine {
   Stream<bool> get transfers => transfersCtl.stream;
   @override
   Stream<bool> get audioDevicesChanged => devicesChangedCtl.stream;
+  @override
+  Stream<List<PeerClientInfo>> get peerClients => peerClientsCtl.stream;
+  String? peerRole;
+  String? peerId;
+  @override
+  Future<void> setPeerIdentity({
+    required String role,
+    required String peerId,
+  }) async {
+    peerRole = role;
+    this.peerId = peerId;
+  }
   List<AudioCodecInfo> audioCodecList = const [
     AudioCodecInfo(
       id: 'opus/48000/2',
@@ -234,6 +250,17 @@ class FakeSipEngine implements SipEngine {
   String ringtone = '';
   double micGainDb = 0;
   double playbackGainDb = 0;
+
+  bool speakerAvailableFlag = false;
+  bool speakerEnabled = false;
+  @override
+  bool get speakerAvailable => speakerAvailableFlag;
+  @override
+  Future<bool> setSpeaker(bool enabled) async {
+    speakerEnabled = enabled;
+    log.add('speaker $enabled');
+    return true;
+  }
 
   @override
   Future<void> setAudioGains({double micDb = 0, double playbackDb = 0}) async {

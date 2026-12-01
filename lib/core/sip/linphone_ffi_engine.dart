@@ -12,6 +12,7 @@ import 'dart:io';
 import 'package:ffi/ffi.dart';
 
 import 'dialog_info.dart';
+import 'peer_presence.dart';
 import 'sip_engine.dart';
 
 typedef _RegStateCb = Void Function(
@@ -82,6 +83,7 @@ class LinphoneFfiEngine implements SipEngine {
   final _voicemail = StreamController<VoicemailEvent>.broadcast();
   final _transfers = StreamController<bool>.broadcast();
   final _audioDevicesChanged = StreamController<bool>.broadcast();
+  final _peerClients = StreamController<List<PeerClientInfo>>.broadcast();
   NativeCallable<_TransferCb>? _transferCb;
   NativeCallable<_AudioDevicesCb>? _audioListCb;
   NativeCallable<_MwiCb>? _mwiCb;
@@ -101,9 +103,17 @@ class LinphoneFfiEngine implements SipEngine {
   // Account registrati: id -> LinphoneAccount (ref tenuta finché registrati).
   final _accounts = <String, Pointer<Void>>{};
   final _accountHosts = <String, String>{};
+  final _accountAors = <String, String>{};
+  final _accountRegisterable = <String, bool>{};
   // BLF: subscription per interno (LinphoneEvent* posseduto da noi) e stato dialog.
   final _subs = <String, Pointer<Void>>{};
   final _subTrackers = <String, DialogInfoTracker>{};
+  // RFC 3680 (Event: reg): subscription per account proprio e peer rilevati.
+  final _regSubs = <String, Pointer<Void>>{};
+  final _regUnsupported = <String>{};
+  final _regPeers = <String, List<PeerClientInfo>>{};
+  String _peerRole = Platform.isWindows ? 'desktop' : Platform.operatingSystem;
+  String _peerId = '';
 
   @override
   Stream<RegistrationEvent> get registrations => _registrations.stream;
@@ -117,6 +127,26 @@ class LinphoneFfiEngine implements SipEngine {
   Stream<bool> get transfers => _transfers.stream;
   @override
   Stream<bool> get audioDevicesChanged => _audioDevicesChanged.stream;
+  @override
+  Stream<List<PeerClientInfo>> get peerClients => _peerClients.stream;
+
+  @override
+  Future<void> setPeerIdentity({
+    required String role,
+    required String peerId,
+  }) async {
+    _peerRole = role;
+    _peerId = peerId;
+    if (_core != nullptr) {
+      using(
+        (a) => _setUserAgent(
+          _core,
+          'DrinPhone'.toNativeUtf8(allocator: a),
+          '0.1.0-$_peerRole'.toNativeUtf8(allocator: a),
+        ),
+      );
+    }
+  }
 
   late final _createCallParams = _lib.lookupFunction<_PPP, _PPP>(
     'linphone_core_create_call_params',
@@ -613,6 +643,11 @@ class LinphoneFfiEngine implements SipEngine {
         Void Function(Pointer<Void>, Int32),
         void Function(Pointer<Void>, int)
       >('linphone_account_params_set_transport');
+  late final _addContactUriParam = _lib
+      .lookupFunction<
+        Void Function(Pointer<Void>, Pointer<Utf8>, Pointer<Utf8>),
+        void Function(Pointer<Void>, Pointer<Utf8>, Pointer<Utf8>)
+      >('linphone_account_params_add_contact_uri_parameter');
   // --- account avanzato: route, scadenza, privacy, realm, NAT.
   late final _bctbx = DynamicLibrary.open(
     Platform.isWindows
@@ -1017,7 +1052,7 @@ class LinphoneFfiEngine implements SipEngine {
       (a) => _setUserAgent(
         _core,
         'DrinPhone'.toNativeUtf8(allocator: a),
-        '0.1.0'.toNativeUtf8(allocator: a),
+        '0.1.0-$_peerRole'.toNativeUtf8(allocator: a),
       ),
     );
 
@@ -1055,10 +1090,15 @@ class LinphoneFfiEngine implements SipEngine {
     }
     _accounts.clear();
     _accountHosts.clear();
+    _accountAors.clear();
+    _accountRegisterable.clear();
+    _regUnsupported.clear();
     for (final account in accounts) {
       final acc = _addSipAccount(account);
       _accounts[account.id] = acc;
       _accountHosts[account.id] = account.host;
+      _accountAors[account.id] = 'sip:${account.username}@${account.host}';
+      _accountRegisterable[account.id] = account.registerEnabled;
       if (account == accounts.first) _setDefault(_core, acc);
     }
   }
@@ -1128,6 +1168,18 @@ class LinphoneFfiEngine implements SipEngine {
     if (account.expires > 0) _setExpires(params, account.expires);
     // LinphonePrivacyId = 0x8 (types.h).
     if (account.hideCallerId) _setPrivacy(params, 0x8);
+    _addContactUriParam(
+      params,
+      'x-dp'.toNativeUtf8(allocator: a),
+      _peerRole.toNativeUtf8(allocator: a),
+    );
+    if (_peerId.isNotEmpty) {
+      _addContactUriParam(
+        params,
+        'x-dp-id'.toNativeUtf8(allocator: a),
+        _peerId.toNativeUtf8(allocator: a),
+      );
+    }
     // Proxy in uscita come route: REGISTER e chiamate passano di lì, la
     // Request-URI resta il registrar/dominio.
     if (account.proxy.isNotEmpty) {
@@ -1528,6 +1580,12 @@ class LinphoneFfiEngine implements SipEngine {
   }
 
   @override
+  bool get speakerAvailable => false;
+
+  @override
+  Future<bool> setSpeaker(bool enabled) async => false;
+
+  @override
   Future<void> setAudioGains({double micDb = 0, double playbackDb = 0}) async {
     _setMicGainDb(_core, micDb.clamp(-10.0, 15.0));
     _setPlaybackGainDb(_core, playbackDb.clamp(-10.0, 15.0));
@@ -1726,6 +1784,80 @@ class LinphoneFfiEngine implements SipEngine {
     for (final n in _subs.keys.toList()) {
       _dropSubscription(n);
     }
+    _dropRegSubscriptions();
+  }
+
+  void _watchOwnReg(String accountId) {
+    if (_core == nullptr ||
+        _regUnsupported.contains(accountId) ||
+        _regSubs.containsKey(accountId) ||
+        _accountRegisterable[accountId] != true) {
+      return;
+    }
+    final aor = _accountAors[accountId];
+    if (aor == null || aor.isEmpty) return;
+    final ev = using((a) {
+      final addr = _createAddress(
+        _factory,
+        _sipAddressFor(aor).toNativeUtf8(allocator: a),
+      );
+      if (addr == nullptr) return nullptr;
+      final ev = _createSubscribe(
+        _core,
+        addr,
+        'reg'.toNativeUtf8(allocator: a),
+        300,
+      );
+      _addressUnref(addr);
+      if (ev == nullptr) return nullptr;
+      _eventAddHeader(
+        ev,
+        'Accept'.toNativeUtf8(allocator: a),
+        'application/reginfo+xml'.toNativeUtf8(allocator: a),
+      );
+      return ev;
+    });
+    if (ev == nullptr) return;
+    _regSubs[accountId] = ev;
+    _eventSendSubscribe(ev, nullptr);
+  }
+
+  void _dropRegSub(String accountId) {
+    final ev = _regSubs.remove(accountId);
+    final had = _regPeers.remove(accountId) != null;
+    if (ev != null) {
+      _eventTerminate(ev);
+      _eventUnref(ev);
+    }
+    if (had) _emitPeers();
+  }
+
+  void _dropRegSubscriptions() {
+    for (final id in _regSubs.keys.toList()) {
+      final ev = _regSubs.remove(id);
+      if (ev != null) {
+        _eventTerminate(ev);
+        _eventUnref(ev);
+      }
+    }
+    if (_regPeers.isNotEmpty) {
+      _regPeers.clear();
+      _emitPeers();
+    }
+  }
+
+  String? _regAccountOf(Pointer<Void> ev) {
+    for (final e in _regSubs.entries) {
+      if (e.value == ev) return e.key;
+    }
+    return null;
+  }
+
+  void _emitPeers() {
+    if (_peerClients.isClosed) return;
+    _peerClients.add([
+      for (final list in _regPeers.values) ...list,
+    ]);
   }
 
   String? _numberOf(Pointer<Void> ev) {
@@ -1741,10 +1873,11 @@ class LinphoneFfiEngine implements SipEngine {
     Pointer<Utf8> notifiedEvent,
     Pointer<Void> body,
   ) {
+    final evName = _str(notifiedEvent);
     // Casella vocale: Yeastar manda NOTIFY message-summary fuori dialogo e senza
     // Message-Account (liblinphone non lo abbina all'account, e via RAS la
     // SUBSCRIBE esplicita riceve 500): si legge qui "Voice-Message: n/o" (RFC 3842).
-    if (_str(notifiedEvent) == 'message-summary' && body != nullptr) {
+    if (evName == 'message-summary' && body != nullptr) {
       final m = RegExp(r'Voice-Message:\s*(\d+)/(\d+)')
           .firstMatch(_str(_contentText(body)));
       if (m != null) {
@@ -1754,14 +1887,43 @@ class LinphoneFfiEngine implements SipEngine {
       }
       return;
     }
+    if (evName == 'reg') {
+      final id = _regAccountOf(ev);
+      if (id == null) return;
+      final xml = body == nullptr ? '' : _str(_contentText(body));
+      _regPeers[id] = parseReginfoXml(xml, accountId: id, selfPeerId: _peerId);
+      _emitPeers();
+      return;
+    }
     final n = _numberOf(ev);
-    if (n == null || _str(notifiedEvent) != 'dialog') return;
+    if (n == null || evName != 'dialog') return;
     final xml = body == nullptr ? '' : _str(_contentText(body));
     _dialogs.add(BlfEvent(n, _subTrackers[n]!.apply(xml)));
   }
 
   // LinphoneSubscriptionState (types.h): Active 4, Terminated 5, Error 6.
   void _onSubState(Pointer<Void> core, Pointer<Void> ev, int state) {
+    final regId = _regAccountOf(ev);
+    if (regId != null) {
+      if (state != 5 && state != 6) return;
+      final reason = _str(_reasonToString(_eventReason(ev))).toLowerCase();
+      if (reason.contains('badevent') ||
+          reason.contains('forbidden') ||
+          reason.contains('methodnotallowed') ||
+          reason.contains('notimplemented') ||
+          reason.contains('notfound') ||
+          reason.contains('declined')) {
+        _regUnsupported.add(regId);
+      }
+      Future.microtask(() {
+        if (_regSubs[regId] == ev) {
+          _regSubs.remove(regId);
+          _eventUnref(ev);
+          if (_regPeers.remove(regId) != null) _emitPeers();
+        }
+      });
+      return;
+    }
     final n = _numberOf(ev);
     if (n == null || (state != 5 && state != 6)) return;
     final reason = _str(_reasonToString(_eventReason(ev)));
@@ -1802,6 +1964,7 @@ class LinphoneFfiEngine implements SipEngine {
     _transferCb?.close();
     _audioListCb?.close();
     _subStateCb?.close();
+    await _peerClients.close();
   }
 
   // LinphoneRegistrationState (types.h): None 0, Progress 1, Ok 2, Cleared 3,
@@ -1825,9 +1988,14 @@ class LinphoneFfiEngine implements SipEngine {
         .map((e) => e.key)
         .firstOrNull;
     if (id == null) return; // account già rimosso (es. un-REGISTER del vecchio)
-    _registrations.add(
-      RegistrationEvent(map[state] ?? RegistrationStatus.none, _str(msg), id),
-    );
+    final status = map[state] ?? RegistrationStatus.none;
+    _registrations.add(RegistrationEvent(status, _str(msg), id));
+    if (status == RegistrationStatus.ok) {
+      Future.microtask(() => _watchOwnReg(id));
+    } else if (status == RegistrationStatus.cleared ||
+        status == RegistrationStatus.failed) {
+      Future.microtask(() => _dropRegSub(id));
+    }
   }
 
   // LinphoneCallState (enums/call-enums.h).

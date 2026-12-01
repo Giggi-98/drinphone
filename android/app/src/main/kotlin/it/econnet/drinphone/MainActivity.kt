@@ -29,6 +29,9 @@ class MainActivity : FlutterActivity() {
         instanceChannel?.setMethodCallHandler(null)
         sipBridge = LinphoneSipBridge(this, messenger)
         audioBridge = AndroidAudioBridge(this, messenger)
+        val views = flutterEngine.platformViewsController.registry
+        views.registerViewFactory("drinphone/video_remote", AndroidVideoViewFactory(false) { sipBridge })
+        views.registerViewFactory("drinphone/video_preview", AndroidVideoViewFactory(true) { sipBridge })
         platformChannel = MethodChannel(messenger, "drinphone/platform").apply {
             setMethodCallHandler { call, result ->
                 when (call.method) {

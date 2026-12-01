@@ -22,6 +22,7 @@ import 'core/platform/android_audio_backend.dart';
 import 'core/platform/audio_player.dart';
 import 'core/platform/autostart.dart';
 import 'core/platform/call_links.dart';
+import 'core/platform/peer_discovery.dart';
 import 'core/platform/screen_pop.dart';
 import 'core/platform/window_attention.dart';
 import 'core/security/api_credential_store.dart';
@@ -71,6 +72,7 @@ Future<void> main(List<String> args) async {
     personalStoreFor: (id) => PersonalContactsStore(paths.contactsFileFor(id)),
     reminderStore: RecallReminderStore(paths.remindersFile),
     onIncomingCall: WindowAttention.instance.request,
+    peerDiscovery: PeerDiscovery(),
     apiStoreFor: (id) {
       final path = paths.apiCredentialsFileFor(id);
       return ApiCredentialStore(path, box: boxFor(path));
