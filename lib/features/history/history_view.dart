@@ -788,6 +788,43 @@ class _HistoryViewState extends State<HistoryView> {
               // Riga 1: titolo, fonte (se c'è spazio) e ricerca; riga 2: i
               // filtri tutti insieme (prima "Periodo" restava solo a capo).
               final wide = box.maxWidth >= 1000;
+              final narrow = box.maxWidth < 600;
+              if (narrow) {
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(child: title),
+                        _viewMenu(c, local),
+                        if (local && p.history.isNotEmpty) search.last,
+                      ],
+                    ),
+                    const SizedBox(height: DrinSpace.s2),
+                    TextField(
+                      controller: _filter,
+                      onChanged: (_) => setState(() => _page = 0),
+                      decoration: InputDecoration(
+                        prefixIcon: const Icon(Icons.search_rounded, size: 18),
+                        hintText: tr('Nome o numero'),
+                        hintStyle: DrinText.body.copyWith(color: c.muted),
+                      ),
+                    ),
+                    const SizedBox(height: DrinSpace.s3),
+                    Wrap(
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      runSpacing: DrinSpace.s2,
+                      children: [
+                        if (source.isNotEmpty) ...[
+                          ...source,
+                          const SizedBox(width: DrinSpace.s3),
+                        ],
+                        ...filters,
+                      ],
+                    ),
+                  ],
+                );
+              }
               return Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [

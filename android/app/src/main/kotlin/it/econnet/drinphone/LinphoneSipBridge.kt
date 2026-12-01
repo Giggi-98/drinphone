@@ -2,6 +2,7 @@ package it.econnet.drinphone
 
 import android.Manifest
 import android.app.Activity
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Handler
@@ -43,7 +44,7 @@ import java.util.Locale
 class LinphoneSipBridge(
     private val activity: Activity,
     messenger: BinaryMessenger,
-) : MethodChannel.MethodCallHandler {
+) : MethodChannel.MethodCallHandler, CallForegroundService.Companion.CallActionListener {
 
     companion object {
         const val METHOD_CHANNEL = "drinphone/sip"
@@ -67,6 +68,7 @@ class LinphoneSipBridge(
     private var pendingPermissionAction: ((Boolean) -> Unit)? = null
 
     init {
+        CallForegroundService.actionListener = this
         methodChannel.setMethodCallHandler(this)
         eventChannel.setStreamHandler(object : EventChannel.StreamHandler {
             override fun onListen(arguments: Any?, events: EventChannel.EventSink) {
@@ -143,6 +145,7 @@ class LinphoneSipBridge(
             if (state == Call.State.Released) {
                 calls.remove(id)
                 callDirections.remove(id)
+                syncForegroundService()
                 return
             }
             val phase = when (state) {
@@ -179,6 +182,7 @@ class LinphoneSipBridge(
                     "quality" to call.currentQuality.toDouble(),
                 )
             )
+            syncForegroundService()
         }
 
         override fun onTransferStateChanged(
@@ -278,6 +282,9 @@ class LinphoneSipBridge(
         if (video) needed.add(Manifest.permission.CAMERA)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             needed.add(Manifest.permission.BLUETOOTH_CONNECT)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            needed.add(Manifest.permission.POST_NOTIFICATIONS)
         }
         val missing = needed.filter {
             ContextCompat.checkSelfPermission(activity, it) != PackageManager.PERMISSION_GRANTED
@@ -962,7 +969,90 @@ class LinphoneSipBridge(
         return "$scheme:${encodeSipUser(user)}@$domain"
     }
 
+    private fun syncForegroundService() {
+        val live = calls.values.filter {
+            val s = it.state
+            s != Call.State.End && s != Call.State.Error && s != Call.State.Released
+        }
+        if (live.isEmpty()) {
+            try {
+                CallForegroundService.stop(activity.applicationContext)
+            } catch (_: Throwable) {}
+            return
+        }
+        val focus = live.firstOrNull {
+            it.state == Call.State.IncomingReceived ||
+                it.state == Call.State.PushIncomingReceived ||
+                it.state == Call.State.IncomingEarlyMedia
+        } ?: live.first()
+        val incoming = focus.state == Call.State.IncomingReceived ||
+            focus.state == Call.State.PushIncomingReceived ||
+            focus.state == Call.State.IncomingEarlyMedia
+        val remote = focus.remoteAddress
+        val title = listOfNotNull(
+            remote?.displayName?.takeIf { it.isNotBlank() },
+            remote?.username?.takeIf { it.isNotBlank() },
+        ).firstOrNull() ?: "DrinPhone"
+        val subtitle = when {
+            incoming -> "Chiamata in arrivo"
+            focus.state == Call.State.Paused || focus.state == Call.State.PausedByRemote -> "In attesa"
+            focus.state == Call.State.OutgoingInit ||
+                focus.state == Call.State.OutgoingProgress ||
+                focus.state == Call.State.OutgoingRinging ||
+                focus.state == Call.State.OutgoingEarlyMedia -> "Chiamata in uscita…"
+            else -> "Chiamata in corso"
+        }
+        try {
+            CallForegroundService.startOrUpdate(
+                activity.applicationContext,
+                focus.nativePointer,
+                title,
+                subtitle,
+                incoming,
+            )
+        } catch (_: Throwable) {}
+    }
+
+    override fun onNotificationAnswer(callId: Long) {
+        mainHandler.post {
+            val c = core ?: return@post
+            val targetCall = calls[callId] ?: return@post
+            val open = Intent(activity, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP
+            }
+            activity.startActivity(open)
+            ensureCallPermissions(video = false) { hasMic ->
+                if (!hasMic) return@ensureCallPermissions
+                val params = c.createCallParams(targetCall)
+                if (params == null) {
+                    targetCall.accept()
+                } else {
+                    params.isVideoEnabled = false
+                    params.isCameraEnabled = false
+                    params.videoDirection = MediaDirection.Inactive
+                    applyRecordFile(params, targetCall.remoteAddress?.username ?: "sconosciuto")
+                    targetCall.acceptWithParams(params)
+                }
+                syncForegroundService()
+            }
+        }
+    }
+
+    override fun onNotificationDecline(callId: Long) {
+        mainHandler.post { calls[callId]?.terminate() }
+    }
+
+    override fun onNotificationHangup(callId: Long) {
+        mainHandler.post { calls[callId]?.terminate() }
+    }
+
     fun dispose() {
+        CallForegroundService.actionListener = null
+        try {
+            CallForegroundService.stop(activity.applicationContext)
+        } catch (_: Throwable) {}
         dropSubscriptions()
         for (acc in accounts.values) {
             acc.removeListener(accountListener)

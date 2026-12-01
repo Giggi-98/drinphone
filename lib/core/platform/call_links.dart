@@ -10,9 +10,30 @@ final pendingCallLink = ValueNotifier<String?>(null);
 
 /// Link nella riga di comando di avvio e in quella delle copie successive
 /// (windows/runner: istanza unica, WM_COPYDATA -> "drinphone/instance").
-void listenForCallLinks(List<String> args) {
+void listenForCallLinks(List<String> args, {MethodChannel? channel}) {
   pendingCallLink.value = numberFromLink(args.join(' '));
-  const MethodChannel('drinphone/instance').setMethodCallHandler((call) async {
+  _bindCallLinkChannel(channel ?? const MethodChannel('drinphone/instance'));
+}
+
+/// Collega il canale nativo `drinphone/instance` su Android e consuma un
+/// eventuale link iniziale (`tel:`, `callto:`, `sip:`, `sips:`) da Intent.
+Future<void> listenForAndroidCallLinks({MethodChannel? channel}) async {
+  final ch = channel ?? const MethodChannel('drinphone/instance');
+  _bindCallLinkChannel(ch);
+  try {
+    final initial = await ch.invokeMethod<String>('getInitialLink');
+    if (initial == null || initial.isEmpty) return;
+    final n = numberFromLink(initial);
+    if (n != null) pendingCallLink.value = n;
+  } on MissingPluginException {
+    // Nessun bridge nativo registrato (es. test su host senza piattaforma).
+  } on PlatformException {
+    // Payload non valido o canale non disponibile.
+  }
+}
+
+void _bindCallLinkChannel(MethodChannel channel) {
+  channel.setMethodCallHandler((call) async {
     final line = call.arguments;
     if (call.method != 'open' || line is! String) return;
     final n = numberFromLink(line);

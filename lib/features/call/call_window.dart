@@ -202,13 +202,33 @@ class _CallWindowState extends State<CallWindow> {
   }
 
   Widget _content(CallEvent call) {
+    final phoneLayout = MediaQuery.sizeOf(context).width < 600;
     if (call.phase == CallPhase.incoming) {
+      if (phoneLayout) {
+        return Positioned(
+          left: 12,
+          right: 12,
+          bottom: 12,
+          child: SafeArea(
+            top: false,
+            child: _incoming(call, phoneLayout: true),
+          ),
+        );
+      }
       return Positioned(right: 24, bottom: 24, child: _incoming(call));
     }
     if (_mode == _Mode.mini) {
+      if (phoneLayout) {
+        return Positioned(
+          left: 12,
+          right: 12,
+          bottom: 12,
+          child: SafeArea(top: false, child: _mini(call)),
+        );
+      }
       return Positioned(right: 24, bottom: 24, child: _mini(call));
     }
-    final full = _mode == _Mode.full;
+    final full = _mode == _Mode.full || phoneLayout;
     return Positioned.fill(
       child: DecoratedBox(
         decoration: BoxDecoration(
@@ -225,7 +245,13 @@ class _CallWindowState extends State<CallWindow> {
                 constraints: full
                     ? const BoxConstraints.expand()
                     : const BoxConstraints(maxWidth: 1080, maxHeight: 720),
-                child: _window(call, full),
+                child: SafeArea(
+                  top: phoneLayout,
+                  bottom: phoneLayout,
+                  left: false,
+                  right: false,
+                  child: _window(call, full, phoneLayout: phoneLayout),
+                ),
               ),
             ),
           ),
@@ -236,7 +262,7 @@ class _CallWindowState extends State<CallWindow> {
 
   // ------------------------------------------------------------- in arrivo
 
-  Widget _incoming(CallEvent call) {
+  Widget _incoming(CallEvent call, {bool phoneLayout = false}) {
     final c = context.drin;
     final name = _nameOf(call);
     final showPreview = call.earlyMedia && call.video && p.videoEnabled;
@@ -250,7 +276,7 @@ class _CallWindowState extends State<CallWindow> {
         shadowColor: Colors.black54,
         borderRadius: BorderRadius.circular(DrinRadius.sheet),
         child: Container(
-          width: showPreview ? 420 : 380,
+          width: phoneLayout ? double.infinity : (showPreview ? 420 : 380),
           padding: const EdgeInsets.fromLTRB(
             DrinSpace.s5,
             DrinSpace.s4,
@@ -314,29 +340,34 @@ class _CallWindowState extends State<CallWindow> {
                 ),
               _CallerContextStrip(phone: p, call: call, name: name, compact: true),
               const SizedBox(height: DrinSpace.s5),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                children: [
-                  _RoundButton(
-                    icon: Icons.call_end_rounded,
-                    label: tr('Rifiuta'),
-                    color: context.drin.busy,
-                    onTap: () => p.hangup(call.id),
-                  ),
-                  if (call.remoteVideo && p.videoEnabled)
+              SizedBox(
+                width: double.infinity,
+                child: Wrap(
+                  alignment: WrapAlignment.spaceEvenly,
+                  spacing: DrinSpace.s2,
+                  runSpacing: DrinSpace.s2,
+                  children: [
                     _RoundButton(
-                      icon: Icons.videocam_rounded,
-                      label: tr('Rispondi in video'),
-                      color: context.drin.free,
-                      onTap: () => p.answer(call.id, true),
+                      icon: Icons.call_end_rounded,
+                      label: tr('Rifiuta'),
+                      color: context.drin.busy,
+                      onTap: () => p.hangup(call.id),
                     ),
-                  _RoundButton(
-                    icon: Icons.call_rounded,
-                    label: tr('Rispondi'),
-                    color: context.drin.free,
-                    onTap: () => p.answer(call.id),
-                  ),
-                ],
+                    if (call.remoteVideo && p.videoEnabled)
+                      _RoundButton(
+                        icon: Icons.videocam_rounded,
+                        label: tr('Rispondi in video'),
+                        color: context.drin.free,
+                        onTap: () => p.answer(call.id, true),
+                      ),
+                    _RoundButton(
+                      icon: Icons.call_rounded,
+                      label: tr('Rispondi'),
+                      color: context.drin.free,
+                      onTap: () => p.answer(call.id),
+                    ),
+                  ],
+                ),
               ),
               for (final other in p.otherCalls) ...[
                 const SizedBox(height: 12),
@@ -370,27 +401,30 @@ class _CallWindowState extends State<CallWindow> {
           children: [
             _Avatar(name: name.isNotEmpty ? name : call.remoteNumber, size: 34),
             const SizedBox(width: 10),
-            ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 180),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    name.isNotEmpty ? name : call.remoteNumber,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontWeight: FontWeight.w600,
-                      color: c.text,
+            Flexible(
+              fit: FlexFit.loose,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 180),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      name.isNotEmpty ? name : call.remoteNumber,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontWeight: FontWeight.w600,
+                        color: c.text,
+                      ),
                     ),
-                  ),
-                  Text(
-                    call.phase == CallPhase.paused
-                        ? tr('In attesa')
-                        : _duration(),
-                    style: mono(c.muted, size: 12),
-                  ),
-                ],
+                    Text(
+                      call.phase == CallPhase.paused
+                          ? tr('In attesa')
+                          : _duration(),
+                      style: mono(c.muted, size: 12),
+                    ),
+                  ],
+                ),
               ),
             ),
             if (p.isRecording(call.id)) ...[
@@ -451,7 +485,7 @@ class _CallWindowState extends State<CallWindow> {
 
   // ------------------------------------------------------- in conversazione
 
-  Widget _window(CallEvent call, bool full) {
+  Widget _window(CallEvent call, bool full, {bool phoneLayout = false}) {
     final c = context.drin;
     final name = _nameOf(call);
     final outgoing = call.phase == CallPhase.outgoing;
@@ -470,7 +504,7 @@ class _CallWindowState extends State<CallWindow> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          _header(call, name, full),
+          _header(call, name, full, phoneLayout: phoneLayout),
           _CallerContextStrip(phone: p, call: call, name: name),
           if (p.otherCalls.isNotEmpty)
             Container(
@@ -486,23 +520,38 @@ class _CallWindowState extends State<CallWindow> {
               ),
             ),
           Expanded(
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Expanded(
-                  child: showVideo ? _video() : _identity(call, name, outgoing),
-                ),
-                if (_panel != _Panel.none)
-                  Container(
-                    width: 340,
-                    decoration: BoxDecoration(
-                      color: c.raised,
-                      border: Border(left: BorderSide(color: c.line)),
-                    ),
-                    child: _sidePanel(call),
+            child: phoneLayout && _panel != _Panel.none
+                ? Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (showVideo) SizedBox(height: 200, child: _video()),
+                      Expanded(
+                        child: Container(
+                          color: c.raised,
+                          child: _sidePanel(call),
+                        ),
+                      ),
+                    ],
+                  )
+                : Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Expanded(
+                        child: showVideo
+                            ? _video()
+                            : _identity(call, name, outgoing),
+                      ),
+                      if (_panel != _Panel.none)
+                        Container(
+                          width: 340,
+                          decoration: BoxDecoration(
+                            color: c.raised,
+                            border: Border(left: BorderSide(color: c.line)),
+                          ),
+                          child: _sidePanel(call),
+                        ),
+                    ],
                   ),
-              ],
-            ),
           ),
           _toolbar(call, outgoing),
         ],
@@ -510,7 +559,12 @@ class _CallWindowState extends State<CallWindow> {
     );
   }
 
-  Widget _header(CallEvent call, String name, bool full) {
+  Widget _header(
+    CallEvent call,
+    String name,
+    bool full, {
+    bool phoneLayout = false,
+  }) {
     final c = context.drin;
     final metrics = p.callAudioMetrics(call.id);
     final quality = metrics != null && metrics.quality >= 0
@@ -526,6 +580,159 @@ class _CallWindowState extends State<CallWindow> {
         : call.phase == CallPhase.outgoing
         ? c.primary
         : c.free;
+    final statusPill = Container(
+      padding: const EdgeInsets.symmetric(
+        horizontal: DrinSpace.s3,
+        vertical: 4,
+      ),
+      decoration: BoxDecoration(
+        color: c.panel,
+        borderRadius: BorderRadius.circular(DrinRadius.pill),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 7,
+            height: 7,
+            decoration: BoxDecoration(
+              color: statusColor,
+              shape: BoxShape.circle,
+            ),
+          ),
+          const SizedBox(width: 6),
+          Text(
+            status,
+            style: DrinText.number.copyWith(color: c.ink),
+          ),
+        ],
+      ),
+    );
+    final qualityChip = quality < 0
+        ? null
+        : InkWell(
+            borderRadius: BorderRadius.circular(DrinRadius.control),
+            onTap: () => _toggle(_Panel.stats),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+              child: _SignalBars(quality: quality, metrics: metrics),
+            ),
+          );
+    final unstableChip = metrics != null &&
+            ((metrics.lossPct ?? 0) > 2.0 || (metrics.jitterMs ?? 0) > 40.0)
+        ? Tooltip(
+            message: tr('Qualità audio degradata · clicca sulle tacche per i dettagli'),
+            child: InkWell(
+              borderRadius: BorderRadius.circular(DrinRadius.pill),
+              onTap: () => _toggle(_Panel.stats),
+              child: _Tag(text: tr('Rete instabile'), color: c.squilloLine),
+            ),
+          )
+        : null;
+    final codecChip = metrics != null && metrics.codec.isNotEmpty
+        ? Container(
+            padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+            decoration: BoxDecoration(
+              color: c.raised,
+              border: Border.all(color: c.line),
+              borderRadius: BorderRadius.circular(DrinRadius.pill),
+            ),
+            child: Text(
+              metrics.codec,
+              style: DrinText.label.copyWith(color: c.ink),
+            ),
+          )
+        : null;
+    final noteBtn = OutlinedButton.icon(
+      style: _panel == _Panel.note || p.noteOf(call.id).isNotEmpty
+          ? OutlinedButton.styleFrom(
+              backgroundColor: c.primary.withValues(alpha: 0.14),
+              side: BorderSide(color: c.primary),
+            )
+          : null,
+      onPressed: () => _toggle(_Panel.note),
+      icon: Icon(
+        p.noteOf(call.id).isEmpty
+            ? Icons.sticky_note_2_outlined
+            : Icons.sticky_note_2_rounded,
+        size: 16,
+      ),
+      label: Text(tr('Note')),
+    );
+    final crmBtn = p.screenPopUriFor(call.remoteNumber, name: name) != null
+        ? OutlinedButton.icon(
+            onPressed: () => p.openScreenPop(call.remoteNumber, name: name),
+            icon: const Icon(Icons.open_in_new_rounded, size: 16),
+            label: Text(tr('Apri CRM')),
+          )
+        : null;
+
+    if (phoneLayout) {
+      return Container(
+        padding: const EdgeInsets.fromLTRB(
+          DrinSpace.s4,
+          DrinSpace.s3,
+          DrinSpace.s2,
+          DrinSpace.s3,
+        ),
+        decoration: BoxDecoration(
+          color: c.surface,
+          border: Border(bottom: BorderSide(color: c.line)),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        name.isNotEmpty ? name : call.remoteNumber,
+                        overflow: TextOverflow.ellipsis,
+                        style: DrinText.heading.copyWith(color: c.ink),
+                      ),
+                      if (name.isNotEmpty)
+                        Text(
+                          call.remoteNumber,
+                          overflow: TextOverflow.ellipsis,
+                          style: DrinText.number.copyWith(color: c.muted),
+                        ),
+                    ],
+                  ),
+                ),
+                noteBtn,
+                const SizedBox(width: DrinSpace.s1),
+                IconButton(
+                  tooltip: tr('Riduci'),
+                  onPressed: () => setState(() => _mode = _Mode.mini),
+                  icon: Icon(Icons.picture_in_picture_alt_outlined, color: c.ink),
+                ),
+              ],
+            ),
+            const SizedBox(height: DrinSpace.s2),
+            Wrap(
+              spacing: DrinSpace.s2,
+              runSpacing: DrinSpace.s1,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                statusPill,
+                ?qualityChip,
+                ?unstableChip,
+                ?codecChip,
+                if (call.inConference)
+                  _Tag(text: tr('Conferenza'), color: c.primary),
+                if (p.isRecording(call.id)) _Tag(text: 'REC', color: c.busy),
+                ?crmBtn,
+              ],
+            ),
+          ],
+        ),
+      );
+    }
+
     return Container(
       padding: const EdgeInsets.fromLTRB(
         DrinSpace.s5,
@@ -556,71 +763,18 @@ class _CallWindowState extends State<CallWindow> {
             Text(call.remoteNumber, style: DrinText.number.copyWith(color: c.muted)),
           ],
           const SizedBox(width: DrinSpace.s3),
-          Container(
-            padding: const EdgeInsets.symmetric(
-              horizontal: DrinSpace.s3,
-              vertical: 4,
-            ),
-            decoration: BoxDecoration(
-              color: c.panel,
-              borderRadius: BorderRadius.circular(DrinRadius.pill),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Container(
-                  width: 7,
-                  height: 7,
-                  decoration: BoxDecoration(
-                    color: statusColor,
-                    shape: BoxShape.circle,
-                  ),
-                ),
-                const SizedBox(width: 6),
-                Text(
-                  status,
-                  style: DrinText.number.copyWith(color: c.ink),
-                ),
-              ],
-            ),
-          ),
-          if (quality >= 0) ...[
+          statusPill,
+          if (qualityChip != null) ...[
             const SizedBox(width: DrinSpace.s3),
-            InkWell(
-              borderRadius: BorderRadius.circular(DrinRadius.control),
-              onTap: () => _toggle(_Panel.stats),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-                child: _SignalBars(quality: quality, metrics: metrics),
-              ),
-            ),
+            qualityChip,
           ],
-          if (metrics != null &&
-              ((metrics.lossPct ?? 0) > 2.0 || (metrics.jitterMs ?? 0) > 40.0)) ...[
+          if (unstableChip != null) ...[
             const SizedBox(width: DrinSpace.s2),
-            Tooltip(
-              message: tr('Qualità audio degradata · clicca sulle tacche per i dettagli'),
-              child: InkWell(
-                borderRadius: BorderRadius.circular(DrinRadius.pill),
-                onTap: () => _toggle(_Panel.stats),
-                child: _Tag(text: tr('Rete instabile'), color: c.squilloLine),
-              ),
-            ),
+            unstableChip,
           ],
-          if (metrics != null && metrics.codec.isNotEmpty) ...[
+          if (codecChip != null) ...[
             const SizedBox(width: DrinSpace.s2),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
-              decoration: BoxDecoration(
-                color: c.raised,
-                border: Border.all(color: c.line),
-                borderRadius: BorderRadius.circular(DrinRadius.pill),
-              ),
-              child: Text(
-                metrics.codec,
-                style: DrinText.label.copyWith(color: c.ink),
-              ),
-            ),
+            codecChip,
           ],
           if (call.inConference) ...[
             const SizedBox(width: DrinSpace.s2),
@@ -631,31 +785,12 @@ class _CallWindowState extends State<CallWindow> {
             _Tag(text: 'REC', color: c.busy),
           ],
           const Spacer(),
-          if (p.screenPopUriFor(call.remoteNumber, name: name) != null)
+          if (crmBtn != null)
             Padding(
               padding: const EdgeInsets.only(right: DrinSpace.s2),
-              child: OutlinedButton.icon(
-                onPressed: () => p.openScreenPop(call.remoteNumber, name: name),
-                icon: const Icon(Icons.open_in_new_rounded, size: 16),
-                label: Text(tr('Apri CRM')),
-              ),
+              child: crmBtn,
             ),
-          OutlinedButton.icon(
-            style: _panel == _Panel.note || p.noteOf(call.id).isNotEmpty
-                ? OutlinedButton.styleFrom(
-                    backgroundColor: c.primary.withValues(alpha: 0.14),
-                    side: BorderSide(color: c.primary),
-                  )
-                : null,
-            onPressed: () => _toggle(_Panel.note),
-            icon: Icon(
-              p.noteOf(call.id).isEmpty
-                  ? Icons.sticky_note_2_outlined
-                  : Icons.sticky_note_2_rounded,
-              size: 16,
-            ),
-            label: Text(tr('Note')),
-          ),
+          noteBtn,
           const SizedBox(width: DrinSpace.s2),
           IconButton(
             tooltip: tr('Riduci'),
@@ -1522,7 +1657,14 @@ class _RoundButtonState extends State<_RoundButton> {
               ),
             ),
             const SizedBox(height: DrinSpace.s1 + 2),
-            Text(widget.label, style: DrinText.label.copyWith(color: c.ink)),
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 96),
+              child: Text(
+                widget.label,
+                textAlign: TextAlign.center,
+                style: DrinText.label.copyWith(color: c.ink),
+              ),
+            ),
           ],
         ),
       ),

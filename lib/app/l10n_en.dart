@@ -46,6 +46,7 @@ const en = <String, String>{
   'Eventi in tempo reale (WebSocket)': 'Real-time events (WebSocket)',
   'Presenza e stato chiamate istantanei': 'Instant presence and call status',
   'Modifica': 'Edit',
+  'Menu': 'Menu',
   'Aggiungi account': 'Add account',
   'Salva': 'Save',
   'Accesso amministrativo al PBX: cifrate su questo PC per il tuo utente Windows, mai mostrate né scritte nei log.': 'Administrative access to the PBX: encrypted on this PC for your Windows user, never shown or written to logs.',

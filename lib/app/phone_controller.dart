@@ -57,7 +57,11 @@ class PhoneController extends ChangeNotifier {
   }) : _apiFactory = apiFactory ?? YeastarApi.new,
        _clock = clock ?? DateTime.now,
        mediaPlayer = InAppAudioPlayer(backend: audioBackend) {
-    echoTester = MicEchoTester(mediaPlayer, backend: echoBackend);
+    echoTester = MicEchoTester(
+      mediaPlayer,
+      backend: echoBackend,
+      tempDir: engineDataDir.isNotEmpty ? engineDataDir : null,
+    );
   }
 
   /// Promemoria locali di richiamata.

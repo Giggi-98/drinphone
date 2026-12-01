@@ -1,3 +1,4 @@
+import 'dart:async' show unawaited;
 import 'dart:io';
 import 'dart:ui' show PlatformDispatcher;
 
@@ -17,8 +18,11 @@ import 'core/recall_reminders.dart';
 import 'core/contacts/personal_contacts.dart';
 import 'core/pbx/pbx_cache.dart';
 import 'core/video/openh264.dart';
+import 'core/platform/android_audio_backend.dart';
+import 'core/platform/audio_player.dart';
 import 'core/platform/autostart.dart';
 import 'core/platform/call_links.dart';
+import 'core/platform/screen_pop.dart';
 import 'core/platform/window_attention.dart';
 import 'core/security/api_credential_store.dart';
 import 'core/security/cdr_db_store.dart';
@@ -52,6 +56,9 @@ Future<void> main(List<String> args) async {
   final boxKey = Platform.isWindows ? null : await SecureBoxKey.loadOrCreate();
   if (Platform.isAndroid) {
     registerMobileSipEngine(LinphoneAndroidEngine.new);
+    InAppAudioPlayer.registerPlatformBackend(AndroidAudioBackend.new);
+    MicEchoTester.registerPlatformBackend(AndroidEchoRecorderBackend.new);
+    registerScreenPopOpener(openAndroidScreenPopUrl);
   }
   SecureBox boxFor(String path) => defaultSecureBox(path, masterKey: boxKey);
   final phone = PhoneController(
@@ -97,6 +104,8 @@ Future<void> main(List<String> args) async {
         (_) => WindowAttention.instance.hide(),
       );
     }
+  } else if (Platform.isAndroid) {
+    unawaited(listenForAndroidCallLinks());
   }
 }
 

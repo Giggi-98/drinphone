@@ -35,9 +35,10 @@ lib/core/sip/linphone_ffi_engine.dart  unico adattatore liblinphone desktop (FFI
 lib/core/sip/linphone_android_engine.dart adattatore SipEngine Android (Platform Channels -> AAR)
 lib/core/sip/platform_sip_engine.dart  factory piattaforma (`LinphoneFfiEngine` desktop / hook bridge mobile)
 lib/core/platform/audio_player.dart player audio in-app (winmm.dll MCI su Windows + hook piattaforma) + Echo Test microfono (MicEchoTester)
+lib/core/platform/android_audio_backend.dart backend audio Android (MediaPlayer + AudioRecord -> WAV via drinphone/audio)
 lib/core/platform/global_hotkeys.dart scorciatoie globali Win32 opzionali (RegisterHotKey + conferma appunti)
 lib/core/platform/mic_busy_monitor.dart rilevamento microfono in uso da altre app Windows + fasce orarie Auto-DND
-lib/core/platform/screen_pop.dart   Screen Pop HTTP/HTTPS (ShellExecuteW Windows + hook piattaforma)
+lib/core/platform/screen_pop.dart   Screen Pop HTTP/HTTPS (ShellExecuteW Windows + channel `drinphone/platform` Android)
 lib/core/security/settings_store.dart  impostazioni JSON + password in storage sicuro
 lib/features/shell/home_screen.dart barra sezioni, barra composizione, tasto BLF, griglia interni
 lib/features/shell/function_keys_panel.dart pannello laterale/modale Tasti funzione / BLF (BLF interni/trunk/*8XX/*9XX, impegno linea, chiamate rapide, DTMF, parcheggio, pickup, DND, code)
@@ -49,7 +50,7 @@ lib/features/contacts|history|voicemail/  rubrica, registro chiamate, casella vo
 lib/features/setup/                 scelta dell'account, procedura guidata (primo avvio, nuovo account)
 lib/core/contacts/                  contatti personali + import CSV/vCard
 test/                               controller e UI con FakeSipEngine
-android/                            runner Flutter + `LinphoneSipBridge.kt` (`linphone-sdk-android` 5.5.39)
+android/                            runner Flutter + `LinphoneSipBridge.kt` (`linphone-sdk-android` 5.5.39) + `AndroidAudioBridge.kt` + `CallForegroundService.kt`
 windows/                            runner Flutter; CMake installa l'SDK accanto all'exe
 tool/fetch_linphone_sdk.ps1         scarica SDK in third_party/ (non versionato)
 tool/build_installer.ps1            build release + installer Inno Setup + update.json firmato (-Publish: release GitHub)
@@ -72,9 +73,11 @@ spikes/f0a/                         spike F0-A (non prodotto)
   adattatore Android (`it.econnet.drinphone`) su `MethodChannel('drinphone/sip')`
   e `EventChannel('drinphone/sip_events')` verso `org.linphone:linphone-sdk-android:5.5.39`.
   Core avviato con config `null` (nessun `linphonerc`), permessi runtime `RECORD_AUDIO`/
-  `CAMERA`/`BLUETOOTH_CONNECT` richiesti su `dial`/`answer`, snapshot sincrono
-  dispositivi/codec e riuso di `DialogInfoTracker` lato Dart per BLF. Video
-  renderizzato Android (`SurfaceTexture`) non ancora implementato.
+  `CAMERA`/`BLUETOOTH_CONNECT`/`POST_NOTIFICATIONS` richiesti su `dial`/`answer`, snapshot sincrono
+  dispositivi/codec e riuso di `DialogInfoTracker` lato Dart per BLF. Durante squillo o
+  chiamata attiva avvia `CallForegroundService` (`exported="false"`, `phoneCall|microphone`)
+  con notifica persistente (`Rispondi`/`Rifiuta`/`Riaggancia`). Video
+  renderizzato Android (`SurfaceTexture`) e wake-up FCM ad app terminata (`F4`) non ancora implementati.
 - **Macchina a stati chiamata** — `CallPhase`: incoming / outgoing / active /
   paused / ended / error, mappata dagli stati `LinphoneCallState`; `Released` libera
   il puntatore. **Chiamata senza audio** (`IMPLEMENTATO`, `DA VALIDARE` sul PBX):
@@ -146,7 +149,9 @@ spikes/f0a/                         spike F0-A (non prodotto)
     `POST /openapi/v1.0/call/listen`.
 - **Player audio, audio desktop, risposta automatica e scorciatoie globali**
   (`IMPLEMENTATO`; testato con fake, `DA VALIDARE` su PBX/hardware reale) —
-  `InAppAudioPlayer` (`winmm.dll` MCI) in `Casella vocale` (`vm/download`) e
+  `InAppAudioPlayer` (`winmm.dll` MCI su Windows, `AndroidAudioBackend` /
+  `AndroidAudioBridge.kt` con `MediaPlayer` + `AudioRecord` su Android) in
+  `Casella vocale` (`vm/download`) e
   `Dettagli chiamata` CDR (`recording/list` + `recording/download`); hot-swap
   dispositivi (`linphone_core_cbs_set_audio_devices_list_updated` + ripristino
   preferiti), priorità/abilitazione codec audio (`linphone_core_set_audio_payload_types`),
@@ -431,9 +436,8 @@ spikes/f0a/                         spike F0-A (non prodotto)
 - **Uscente**: campo/scheda -> `dial(numero)` -> `linphone_core_invite` (numero
   completato col dominio dell'account) -> eventi -> `CallPanel`.
 - **Entrante**: callback `IncomingReceived` -> `CallPanel` con Rispondi/Rifiuta.
-- **Link telefonico**: browser/Outlook -> `drinphone.exe "tel:…"` -> se l'app è
-  già aperta `WM_COPYDATA` -> canale `drinphone/instance`, altrimenti argomenti
-  di avvio -> `numberFromLink` -> dialogo di conferma -> `dial`.
+- **Link telefonico**: Windows (browser/Outlook -> `drinphone.exe "tel:…"` -> `WM_COPYDATA` o argomenti di avvio -> `drinphone/instance`); Android (`MainActivity` `ACTION_VIEW`/`ACTION_DIAL` per `tel:`, `callto:`, `sip:`, `sips:` -> `getInitialLink`/`open` su `drinphone/instance`) -> `numberFromLink` -> dialogo di conferma `_CallLinkDialog` -> `dial`.
+- **Screen Pop CRM**: template `http`/`https` sostituito con `{number}`/`{name}` in `buildScreenPopUri` -> `ShellExecuteW` su Windows oppure `openAndroidScreenPopUrl` su canale `drinphone/platform` (`Intent.ACTION_VIEW` + `CATEGORY_BROWSABLE`) su Android.
 - **Live Calls**: sottoscrizione WebSocket OK -> `call/query` (3 tipi) -> eventi
   30011 -> `liveCalls` -> `LiveCallsView` (timer 1 s per le durate).
 - **API PBX**: Preferenze > Integrazione PBX -> `ApiCredentialStore.save` -> `get_token` ->

@@ -77,19 +77,21 @@ class AccountPicker extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.drin;
+    final narrow = MediaQuery.sizeOf(context).width < 600;
     return Scaffold(
       backgroundColor: c.ground,
-      body: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 560, maxHeight: 640),
-          child: Container(
-            margin: const EdgeInsets.all(24),
-            padding: const EdgeInsets.all(28),
-            decoration: BoxDecoration(
-              color: c.surface,
-              border: Border.all(color: c.border),
-              borderRadius: BorderRadius.circular(16),
-            ),
+      body: SafeArea(
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 560, maxHeight: 680),
+            child: Container(
+              margin: EdgeInsets.all(narrow ? 12 : 24),
+              padding: EdgeInsets.all(narrow ? 18 : 28),
+              decoration: BoxDecoration(
+                color: c.surface,
+                border: Border.all(color: c.border),
+                borderRadius: BorderRadius.circular(16),
+              ),
             child: ListenableBuilder(
               listenable: phone,
               builder: (context, _) {
@@ -164,6 +166,7 @@ class AccountPicker extends StatelessWidget {
             ),
           ),
         ),
+      ),
       ),
     );
   }

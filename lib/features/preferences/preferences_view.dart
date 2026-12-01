@@ -178,6 +178,85 @@ class _PreferencesViewState extends State<PreferencesView> {
       );
     }
 
+    final narrow = MediaQuery.sizeOf(context).width < 640;
+
+    Widget contentArea() => _BarSlot(
+      bar: _bar,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Expanded(
+            child: AnimatedSectionSwitch(
+              child: SingleChildScrollView(
+                key: ValueKey('pref-scroll-$idx'),
+                padding: EdgeInsets.all(narrow ? 12 : 20),
+                child: all[idx].$3,
+              ),
+            ),
+          ),
+          // Modifiche in sospeso: la barra resta visibile mentre si
+          // scorre, e compare/scompare in `base`.
+          ValueListenableBuilder<Widget?>(
+            valueListenable: _bar,
+            builder: (context, bar, _) => AnimatedSize(
+              duration: DrinMotion.of(context, DrinMotion.base),
+              curve: DrinMotion.curve,
+              child: bar == null
+                  ? const SizedBox(width: double.infinity)
+                  : Padding(
+                      padding: EdgeInsets.fromLTRB(
+                        narrow ? 12 : 20,
+                        0,
+                        narrow ? 12 : 20,
+                        0,
+                      ),
+                      child: bar,
+                    ),
+            ),
+          ),
+        ],
+      ),
+    );
+
+    if (narrow) {
+      return Container(
+        margin: const EdgeInsets.all(10),
+        decoration: BoxDecoration(
+          color: c.surface,
+          border: Border.all(color: c.border),
+          borderRadius: BorderRadius.circular(14),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.fromLTRB(10, 10, 10, 8),
+              child: Row(
+                children: [
+                  for (var i = 0; i < all.length; i++) ...[
+                    if (i > 0) const SizedBox(width: 6),
+                    ChoiceChip(
+                      selected: i == idx,
+                      onSelected: (_) => setState(() => _index = i),
+                      avatar: Icon(
+                        all[i].$1,
+                        size: 16,
+                        color: i == idx ? c.accent : c.muted,
+                      ),
+                      label: Text(all[i].$2),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            Divider(color: c.border, height: 1),
+            Expanded(child: contentArea()),
+          ],
+        ),
+      );
+    }
+
     return Container(
       margin: const EdgeInsets.all(16),
       decoration: BoxDecoration(
@@ -212,40 +291,7 @@ class _PreferencesViewState extends State<PreferencesView> {
               ],
             ),
           ),
-          Expanded(
-            child: _BarSlot(
-              bar: _bar,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Expanded(
-                    child: AnimatedSectionSwitch(
-                      child: SingleChildScrollView(
-                        key: ValueKey('pref-scroll-$idx'),
-                        padding: const EdgeInsets.all(20),
-                        child: all[idx].$3,
-                      ),
-                    ),
-                  ),
-                  // Modifiche in sospeso: la barra resta visibile mentre si
-                  // scorre, e compare/scompare in `base`.
-                  ValueListenableBuilder<Widget?>(
-                    valueListenable: _bar,
-                    builder: (context, bar, _) => AnimatedSize(
-                      duration: DrinMotion.of(context, DrinMotion.base),
-                      curve: DrinMotion.curve,
-                      child: bar == null
-                          ? const SizedBox(width: double.infinity)
-                          : Padding(
-                              padding: const EdgeInsets.fromLTRB(20, 0, 20, 0),
-                              child: bar,
-                            ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
+          Expanded(child: contentArea()),
         ],
       ),
     );
@@ -1208,6 +1254,49 @@ class _AudioSettingsState extends State<AudioSettings> {
                   ),
                   EchoTestPhase.playing => tr('Riproduzione test microfono in corso…'),
                 };
+                final headerRow = Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.only(top: 2),
+                      child: Icon(
+                        echo.phase == EchoTestPhase.recording
+                            ? Icons.mic_rounded
+                            : echo.phase == EchoTestPhase.playing
+                            ? Icons.volume_up_rounded
+                            : Icons.graphic_eq_rounded,
+                        size: 18,
+                        color: busy ? c.primary : c.muted,
+                      ),
+                    ),
+                    const SizedBox(width: DrinSpace.s2),
+                    Expanded(
+                      child: Text(
+                        status,
+                        style: DrinText.body.copyWith(color: c.ink),
+                      ),
+                    ),
+                  ],
+                );
+                final echoActions = <Widget>[
+                  if (!busy)
+                    OutlinedButton.icon(
+                      onPressed: echo.start,
+                      icon: const Icon(Icons.mic_none_rounded, size: 17),
+                      label: Text(tr('Prova audio (Echo Test)')),
+                    )
+                  else ...[
+                    if (echo.phase == EchoTestPhase.recording)
+                      FilledButton(
+                        onPressed: echo.finishRecordingAndPlay,
+                        child: Text(tr('Riascolta ora')),
+                      ),
+                    OutlinedButton(
+                      onPressed: echo.stop,
+                      child: Text(tr('Ferma')),
+                    ),
+                  ],
+                ];
                 return Container(
                   padding: const EdgeInsets.all(DrinSpace.s3),
                   decoration: BoxDecoration(
@@ -1215,56 +1304,43 @@ class _AudioSettingsState extends State<AudioSettings> {
                     border: Border.all(color: c.line),
                     borderRadius: BorderRadius.circular(DrinRadius.row),
                   ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
+                  child: LayoutBuilder(
+                    builder: (_, box) {
+                      final narrow = box.maxWidth < 480;
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Icon(
-                            echo.phase == EchoTestPhase.recording
-                                ? Icons.mic_rounded
-                                : echo.phase == EchoTestPhase.playing
-                                ? Icons.volume_up_rounded
-                                : Icons.graphic_eq_rounded,
-                            size: 18,
-                            color: busy ? c.primary : c.muted,
-                          ),
-                          const SizedBox(width: DrinSpace.s2),
-                          Expanded(
-                            child: Text(
-                              status,
-                              style: DrinText.body.copyWith(color: c.ink),
+                          if (narrow) ...[
+                            headerRow,
+                            const SizedBox(height: DrinSpace.s3),
+                            Wrap(
+                              spacing: DrinSpace.s2,
+                              runSpacing: DrinSpace.s2,
+                              children: echoActions,
                             ),
-                          ),
-                          if (!busy)
-                            OutlinedButton.icon(
-                              onPressed: echo.start,
-                              icon: const Icon(Icons.mic_none_rounded, size: 17),
-                              label: Text(tr('Prova audio (Echo Test)')),
-                            )
-                          else ...[
-                            if (echo.phase == EchoTestPhase.recording) ...[
-                              FilledButton(
-                                onPressed: echo.finishRecordingAndPlay,
-                                child: Text(tr('Riascolta ora')),
-                              ),
-                              const SizedBox(width: DrinSpace.s2),
-                            ],
-                            OutlinedButton(
-                              onPressed: echo.stop,
-                              child: Text(tr('Ferma')),
+                          ] else
+                            Row(
+                              children: [
+                                Expanded(child: headerRow),
+                                const SizedBox(width: DrinSpace.s3),
+                                ...[
+                                  for (var i = 0; i < echoActions.length; i++) ...[
+                                    if (i > 0) const SizedBox(width: DrinSpace.s2),
+                                    echoActions[i],
+                                  ],
+                                ],
+                              ],
+                            ),
+                          if (echo.error != null) ...[
+                            const SizedBox(height: DrinSpace.s1),
+                            Text(
+                              echo.error!,
+                              style: DrinText.detail.copyWith(color: c.busyText),
                             ),
                           ],
                         ],
-                      ),
-                      if (echo.error != null) ...[
-                        const SizedBox(height: DrinSpace.s1),
-                        Text(
-                          echo.error!,
-                          style: DrinText.detail.copyWith(color: c.busyText),
-                        ),
-                      ],
-                    ],
+                      );
+                    },
                   ),
                 );
               },

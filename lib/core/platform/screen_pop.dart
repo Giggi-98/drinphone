@@ -2,6 +2,7 @@ import 'dart:ffi';
 import 'dart:io';
 
 import 'package:ffi/ffi.dart';
+import 'package:flutter/services.dart';
 
 /// Handler piattaforma per aprire un URI Screen Pop (`http`/`https`).
 typedef ScreenPopOpener = Future<bool> Function(Uri uri);
@@ -51,6 +52,27 @@ Future<bool> openScreenPopUrl(
   }
   if (!Platform.isWindows) return false;
   return _WindowsShellOpen.open(uri.toString());
+}
+
+/// Apre un URI `http`/`https` su Android tramite `MethodChannel('drinphone/platform')`.
+Future<bool> openAndroidScreenPopUrl(
+  Uri uri, {
+  MethodChannel? channel,
+}) async {
+  if ((uri.scheme != 'http' && uri.scheme != 'https') || uri.host.isEmpty) {
+    return false;
+  }
+  final ch = channel ?? const MethodChannel('drinphone/platform');
+  try {
+    final opened = await ch.invokeMethod<bool>('openUrl', {
+      'url': uri.toString(),
+    });
+    return opened ?? false;
+  } on PlatformException {
+    return false;
+  } on MissingPluginException {
+    return false;
+  }
 }
 
 class _WindowsShellOpen {

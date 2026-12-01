@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -336,30 +338,34 @@ class _SearchBoxState extends State<SearchBox> {
     return KeyEventResult.ignored;
   }
 
-  Widget _popup(DrinColors c, Widget child) => Positioned(
-    width: _width,
-    child: CompositedTransformFollower(
-      link: _link,
-      targetAnchor: Alignment.bottomLeft,
-      offset: const Offset(0, 8),
-      child: AnimatedPopup(
-        child: Material(
-          color: c.surface,
-          elevation: 12,
-          shadowColor: Colors.black54,
-          borderRadius: BorderRadius.circular(14),
-          child: Container(
-            decoration: BoxDecoration(
-              border: Border.all(color: c.border),
-              borderRadius: BorderRadius.circular(14),
+  Widget _popup(DrinColors c, Widget child) {
+    final maxW = math.max(240.0, MediaQuery.sizeOf(context).width - 24);
+    final w = math.min(_width, maxW);
+    return Positioned(
+      width: w,
+      child: CompositedTransformFollower(
+        link: _link,
+        targetAnchor: Alignment.bottomLeft,
+        offset: const Offset(0, 8),
+        child: AnimatedPopup(
+          child: Material(
+            color: c.surface,
+            elevation: 12,
+            shadowColor: Colors.black54,
+            borderRadius: BorderRadius.circular(14),
+            child: Container(
+              decoration: BoxDecoration(
+                border: Border.all(color: c.border),
+                borderRadius: BorderRadius.circular(14),
+              ),
+              padding: const EdgeInsets.all(8),
+              child: child,
             ),
-            padding: const EdgeInsets.all(8),
-            child: child,
           ),
         ),
       ),
-    ),
-  );
+    );
+  }
 
   Widget _row(
     DrinColors c,

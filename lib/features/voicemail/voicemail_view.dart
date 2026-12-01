@@ -54,8 +54,14 @@ class _VoicemailViewState extends State<VoicemailView> {
     final c = context.drin;
     final hasPbx = phone.primaryConnection != null;
 
-    Widget counter(String label, int n, Color color, IconData icon) => Expanded(
-      child: Container(
+    Widget counter(
+      String label,
+      int n,
+      Color color,
+      IconData icon, {
+      bool expand = true,
+    }) {
+      final box = Container(
         padding: const EdgeInsets.symmetric(
           horizontal: DrinSpace.s4,
           vertical: DrinSpace.s3,
@@ -80,12 +86,14 @@ class _VoicemailViewState extends State<VoicemailView> {
             ),
           ],
         ),
-      ),
-    );
+      );
+      return expand ? Expanded(child: box) : box;
+    }
 
+    final narrow = MediaQuery.sizeOf(context).width < 600;
     return Container(
-      margin: const EdgeInsets.all(DrinSpace.s4),
-      padding: const EdgeInsets.all(DrinSpace.s5),
+      margin: EdgeInsets.all(narrow ? DrinSpace.s2 : DrinSpace.s4),
+      padding: EdgeInsets.all(narrow ? DrinSpace.s3 : DrinSpace.s5),
       decoration: BoxDecoration(
         color: c.surface,
         border: Border.all(color: c.line),
@@ -94,23 +102,29 @@ class _VoicemailViewState extends State<VoicemailView> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              Text(
-                tr('Casella vocale'),
-                style: DrinText.title.copyWith(color: c.ink),
-              ),
-              const Spacer(),
-              FilledButton.icon(
-                onPressed: phone.canDial ? phone.callVoicemail : null,
-                icon: const Icon(Icons.call_rounded, size: 18),
-                label: Text(
-                  tr('Ascolta messaggi ({code})', {
-                    'code': phone.settings.voicemailCode,
-                  }),
+          SizedBox(
+            width: double.infinity,
+            child: Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: DrinSpace.s3,
+              runSpacing: DrinSpace.s2,
+              children: [
+                Text(
+                  tr('Casella vocale'),
+                  style: DrinText.title.copyWith(color: c.ink),
                 ),
-              ),
-            ],
+                FilledButton.icon(
+                  onPressed: phone.canDial ? phone.callVoicemail : null,
+                  icon: const Icon(Icons.call_rounded, size: 18),
+                  label: Text(
+                    tr('Ascolta messaggi ({code})', {
+                      'code': phone.settings.voicemailCode,
+                    }),
+                  ),
+                ),
+              ],
+            ),
           ),
           const SizedBox(height: DrinSpace.s1),
           Text(
@@ -121,23 +135,40 @@ class _VoicemailViewState extends State<VoicemailView> {
             style: DrinText.detail.copyWith(color: c.muted),
           ),
           const SizedBox(height: DrinSpace.s4),
-          Row(
-            children: [
-              counter(
-                tr('Nuovi messaggi'),
-                phone.voicemailNew,
-                phone.voicemailNew > 0 ? c.busy : c.muted,
-                Icons.mark_email_unread_outlined,
-              ),
-              const SizedBox(width: DrinSpace.s4),
-              counter(
-                tr('Già ascoltati'),
-                phone.voicemailOld,
-                c.muted,
-                Icons.drafts_outlined,
-              ),
-            ],
-          ),
+          if (narrow) ...[
+            counter(
+              tr('Nuovi messaggi'),
+              phone.voicemailNew,
+              phone.voicemailNew > 0 ? c.busy : c.muted,
+              Icons.mark_email_unread_outlined,
+              expand: false,
+            ),
+            const SizedBox(height: DrinSpace.s2),
+            counter(
+              tr('Già ascoltati'),
+              phone.voicemailOld,
+              c.muted,
+              Icons.drafts_outlined,
+              expand: false,
+            ),
+          ] else
+            Row(
+              children: [
+                counter(
+                  tr('Nuovi messaggi'),
+                  phone.voicemailNew,
+                  phone.voicemailNew > 0 ? c.busy : c.muted,
+                  Icons.mark_email_unread_outlined,
+                ),
+                const SizedBox(width: DrinSpace.s4),
+                counter(
+                  tr('Già ascoltati'),
+                  phone.voicemailOld,
+                  c.muted,
+                  Icons.drafts_outlined,
+                ),
+              ],
+            ),
           ListenableBuilder(
             listenable: phone.mediaPlayer,
             builder: (_, _) {

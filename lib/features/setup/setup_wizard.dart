@@ -100,97 +100,128 @@ class _SetupWizardState extends State<SetupWizard> {
   Widget build(BuildContext context) {
     final c = context.drin;
     final steps = _steps;
+    final narrow = MediaQuery.sizeOf(context).width < 600;
     return Scaffold(
       backgroundColor: c.ground,
-      body: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 720, maxHeight: 640),
-          child: Container(
-            margin: const EdgeInsets.all(24),
-            padding: const EdgeInsets.all(28),
-            decoration: BoxDecoration(
-              color: c.surface,
-              border: Border.all(color: c.border),
-              borderRadius: BorderRadius.circular(16),
-            ),
-            child: ListenableBuilder(
-              listenable: p,
-              builder: (context, _) => Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  if (widget.firstRun) ...[
-                    const Row(
-                      children: [
-                        DrinLogo(height: 40),
-                        Spacer(),
-                        ChannelBadge(),
-                      ],
-                    ),
-                    const SizedBox(height: 20),
-                  ],
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          widget.firstRun
-                              ? tr('Benvenuto in DrinPhone')
-                              : tr('Nuovo account'),
-                          style: TextStyle(
-                            fontSize: 22,
-                            fontWeight: FontWeight.w700,
-                            color: c.text,
-                          ),
-                          overflow: TextOverflow.ellipsis,
+      body: SafeArea(
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 720, maxHeight: 680),
+            child: Container(
+              margin: EdgeInsets.all(narrow ? 12 : 24),
+              padding: EdgeInsets.all(narrow ? 18 : 28),
+              decoration: BoxDecoration(
+                color: c.surface,
+                border: Border.all(color: c.border),
+                borderRadius: BorderRadius.circular(16),
+              ),
+              child: ListenableBuilder(
+                listenable: p,
+                builder: (context, _) => Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (widget.firstRun) ...[
+                      const Row(
+                        children: [
+                          DrinLogo(height: 40),
+                          Spacer(),
+                          ChannelBadge(),
+                        ],
+                      ),
+                      SizedBox(height: narrow ? 14 : 20),
+                    ],
+                    if (narrow) ...[
+                      Text(
+                        widget.firstRun
+                            ? tr('Benvenuto in DrinPhone')
+                            : tr('Nuovo account'),
+                        style: TextStyle(
+                          fontSize: 20,
+                          fontWeight: FontWeight.w700,
+                          color: c.text,
                         ),
                       ),
+                      const SizedBox(height: 4),
                       Text(
                         tr('Passo {i} di {n}', {
                           'i': steps.indexOf(_step) + 1,
                           'n': steps.length,
                         }),
-                        style: TextStyle(color: c.muted),
+                        style: TextStyle(fontSize: 13, color: c.muted),
                       ),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  LinearProgressIndicator(
-                    value: (steps.indexOf(_step) + 1) / steps.length,
-                    color: c.accent,
-                    backgroundColor: c.field,
-                  ),
-                  const SizedBox(height: 24),
-                  Expanded(child: SingleChildScrollView(child: _body(c))),
-                  const SizedBox(height: 16),
-                  Row(
-                    children: [
-                      TextButton(
-                        onPressed: _cancel,
-                        child: Text(
-                          widget.firstRun
-                              ? tr('Configura più tardi')
-                              : tr('Annulla'),
-                        ),
+                    ] else
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              widget.firstRun
+                                  ? tr('Benvenuto in DrinPhone')
+                                  : tr('Nuovo account'),
+                              style: TextStyle(
+                                fontSize: 22,
+                                fontWeight: FontWeight.w700,
+                                color: c.text,
+                              ),
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                          Text(
+                            tr('Passo {i} di {n}', {
+                              'i': steps.indexOf(_step) + 1,
+                              'n': steps.length,
+                            }),
+                            style: TextStyle(color: c.muted),
+                          ),
+                        ],
                       ),
-                      const Spacer(),
-                      if (steps.indexOf(_step) > 0)
+                    const SizedBox(height: 8),
+                    LinearProgressIndicator(
+                      value: (steps.indexOf(_step) + 1) / steps.length,
+                      color: c.accent,
+                      backgroundColor: c.field,
+                    ),
+                    SizedBox(height: narrow ? 16 : 24),
+                    Expanded(child: SingleChildScrollView(child: _body(c))),
+                    const SizedBox(height: 16),
+                    Wrap(
+                      alignment: WrapAlignment.spaceBetween,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
                         TextButton(
-                          onPressed: _back,
-                          child: Text(tr('Indietro')),
+                          onPressed: _cancel,
+                          child: Text(
+                            widget.firstRun
+                                ? tr('Configura più tardi')
+                                : tr('Annulla'),
+                          ),
                         ),
-                      const SizedBox(width: 8),
-                      FilledButton(
-                        onPressed: _canGoOn ? _next : null,
-                        child: Text(
-                          _step == steps.last
-                              ? tr('Fine')
-                              : (_step == _Step.api
-                                    ? tr('Avanti / salta')
-                                    : tr('Avanti')),
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (steps.indexOf(_step) > 0)
+                              TextButton(
+                                onPressed: _back,
+                                child: Text(tr('Indietro')),
+                              ),
+                            const SizedBox(width: 8),
+                            FilledButton(
+                              onPressed: _canGoOn ? _next : null,
+                              child: Text(
+                                _step == steps.last
+                                    ? tr('Fine')
+                                    : (_step == _Step.api
+                                          ? tr('Avanti / salta')
+                                          : tr('Avanti')),
+                              ),
+                            ),
+                          ],
                         ),
-                      ),
-                    ],
-                  ),
-                ],
+                      ],
+                    ),
+                  ],
+                ),
               ),
             ),
           ),

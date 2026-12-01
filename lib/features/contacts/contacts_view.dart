@@ -224,9 +224,67 @@ class _ContactsViewState extends State<ContactsView> {
     }
     final multi = p.connections.length > 1;
 
+    final narrow = MediaQuery.sizeOf(context).width < 640;
+    final filterField = TextField(
+      controller: _filter,
+      onChanged: (_) => setState(_top),
+      decoration: InputDecoration(
+        prefixIcon: const Icon(Icons.filter_list_rounded, size: 18),
+        hintText: tr('Filtra per nome, azienda o numero'),
+        hintStyle: DrinText.detail.copyWith(color: c.muted),
+      ),
+    );
+    final bookPills = books.length + (hasPersonal ? 1 : 0) > 1
+        ? SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                _bookPill(c, null, tr('Tutte le rubriche')),
+                if (hasPersonal)
+                  _bookPill(
+                    c,
+                    PhoneController.personalBook,
+                    tr('Contatti personali'),
+                  ),
+                for (final b in books) _bookPill(c, b, b),
+              ],
+            ),
+          )
+        : null;
+    final actions = <Widget>[
+      IconButton(
+        tooltip: byCompany
+            ? tr('Elenco alfabetico')
+            : tr('Raggruppa per azienda'),
+        isSelected: byCompany,
+        onPressed: () => p.setViewFlag('contacts.byCompany', !byCompany),
+        icon: Icon(Icons.domain_rounded, color: c.muted),
+        selectedIcon: Icon(Icons.domain_rounded, color: c.primary),
+      ),
+      IconButton(
+        tooltip: tr('Importa contatti (CSV, vCard)'),
+        onPressed: () => _import(context),
+        icon: Icon(Icons.upload_file_rounded, color: c.muted),
+      ),
+      IconButton.filledTonal(
+        tooltip: tr('Nuovo contatto'),
+        style: DrinButtons.iconStyle(
+          context,
+          size: DrinButtonSize.md,
+          backgroundColor: c.keyBtn,
+          foregroundColor: c.accent,
+        ),
+        onPressed: () => _edit(context),
+        icon: Icon(
+          Icons.person_add_alt_1_rounded,
+          size: DrinButtons.iconOf(DrinButtonSize.md),
+        ),
+      ),
+    ];
+
     return Container(
-      margin: const EdgeInsets.all(16),
-      padding: const EdgeInsets.all(16),
+      margin: EdgeInsets.all(narrow ? 10 : 16),
+      padding: EdgeInsets.all(narrow ? 12 : 16),
       decoration: BoxDecoration(
         color: c.surface,
         border: Border.all(color: c.line),
@@ -235,81 +293,49 @@ class _ContactsViewState extends State<ContactsView> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Row(
-            children: [
-              Text(
-                tr('Rubrica'),
-                style: DrinText.title.copyWith(color: c.ink),
-              ),
-              const SizedBox(width: 12),
-              CountBadge(list.length),
-              // Personali e rubriche del PBX a pillola (DESIGN.md §6).
-              if (books.length + (hasPersonal ? 1 : 0) > 1) ...[
-                const SizedBox(width: DrinSpace.s3),
-                Expanded(
-                  child: SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    child: Row(
-                      children: [
-                        _bookPill(c, null, tr('Tutte le rubriche')),
-                        if (hasPersonal)
-                          _bookPill(
-                            c,
-                            PhoneController.personalBook,
-                            tr('Contatti personali'),
-                          ),
-                        for (final b in books) _bookPill(c, b, b),
-                      ],
-                    ),
+          if (narrow) ...[
+            Row(
+              children: [
+                Flexible(
+                  child: Text(
+                    tr('Rubrica'),
+                    overflow: TextOverflow.ellipsis,
+                    style: DrinText.title.copyWith(color: c.ink),
                   ),
                 ),
-              ] else
+                const SizedBox(width: 8),
+                CountBadge(list.length),
                 const Spacer(),
-              const SizedBox(width: DrinSpace.s2),
-              SizedBox(
-                width: 280,
-                child: TextField(
-                  controller: _filter,
-                  onChanged: (_) => setState(_top),
-                  decoration: InputDecoration(
-                    prefixIcon: const Icon(Icons.filter_list_rounded, size: 18),
-                    hintText: tr('Filtra per nome, azienda o numero'),
-                    hintStyle: DrinText.detail.copyWith(color: c.muted),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              IconButton(
-                tooltip: byCompany
-                    ? tr('Elenco alfabetico')
-                    : tr('Raggruppa per azienda'),
-                isSelected: byCompany,
-                onPressed: () =>
-                    p.setViewFlag('contacts.byCompany', !byCompany),
-                icon: Icon(Icons.domain_rounded, color: c.muted),
-                selectedIcon: Icon(Icons.domain_rounded, color: c.primary),
-              ),
-              IconButton(
-                tooltip: tr('Importa contatti (CSV, vCard)'),
-                onPressed: () => _import(context),
-                icon: Icon(Icons.upload_file_rounded, color: c.muted),
-              ),
-              IconButton.filledTonal(
-                tooltip: tr('Nuovo contatto'),
-                style: DrinButtons.iconStyle(
-                  context,
-                  size: DrinButtonSize.md,
-                  backgroundColor: c.keyBtn,
-                  foregroundColor: c.accent,
-                ),
-                onPressed: () => _edit(context),
-                icon: Icon(
-                  Icons.person_add_alt_1_rounded,
-                  size: DrinButtons.iconOf(DrinButtonSize.md),
-                ),
-              ),
+                ...actions,
+              ],
+            ),
+            const SizedBox(height: 10),
+            filterField,
+            if (bookPills != null) ...[
+              const SizedBox(height: 8),
+              bookPills,
             ],
-          ),
+          ] else
+            Row(
+              children: [
+                Text(
+                  tr('Rubrica'),
+                  style: DrinText.title.copyWith(color: c.ink),
+                ),
+                const SizedBox(width: 12),
+                CountBadge(list.length),
+                // Personali e rubriche del PBX a pillola (DESIGN.md §6).
+                if (bookPills != null) ...[
+                  const SizedBox(width: DrinSpace.s3),
+                  Expanded(child: bookPills),
+                ] else
+                  const Spacer(),
+                const SizedBox(width: DrinSpace.s2),
+                SizedBox(width: 280, child: filterField),
+                const SizedBox(width: 8),
+                ...actions,
+              ],
+            ),
           const SizedBox(height: 10),
           Expanded(
             child: list.isEmpty

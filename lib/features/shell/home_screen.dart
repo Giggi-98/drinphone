@@ -60,6 +60,7 @@ class _HomeScreenState extends State<HomeScreen> {
   /// Scheda iniziale delle Preferenze (5 = Integrazione PBX).
   int _prefsTab = 0;
   late final AppLifecycleListener _lifecycle;
+  final _scaffoldKey = GlobalKey<ScaffoldState>();
   final _searchFocus = FocusNode();
   bool _miniHud = false;
   final _hudDial = TextEditingController();
@@ -426,7 +427,160 @@ class _HomeScreenState extends State<HomeScreen> {
     }
     if (!p.loggedIn) return AccountPicker(phone: p);
     if (_miniHud) return _miniHudView(c);
+    final phoneLayout = MediaQuery.sizeOf(context).width < 600;
+    final liveCalls = [for (final x in p.connections) ...x.visibleCalls];
+    final pbxAlerts = p.connections.fold(0, (s, x) => s + x.liveAlertCount);
+    final mainBody = Stack(
+      children: [
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            _topBar(c, phoneLayout: phoneLayout),
+            AnimatedSize(
+              duration: DrinMotion.of(context, DrinMotion.base),
+              curve: DrinMotion.curve,
+              alignment: Alignment.topCenter,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (p.engineError != null)
+                    _banner(
+                      c,
+                      tr('Motore SIP non avviato: {e}', {'e': p.engineError!}),
+                    ),
+                  if (p.engineError == null && p.settings.account == null)
+                    _banner(
+                      c,
+                      tr('Nessun account SIP configurato.'),
+                      action: (tr('Configura'), _openPreferences),
+                    ),
+                  for (final rem in p.dueReminders) _reminderBanner(c, p, rem),
+                  for (final w in p.readyBusyCallbacks)
+                    _busyCallbackBanner(c, p, w),
+                ],
+              ),
+            ),
+            Expanded(
+              // Live Calls sparisce senza eventi o nei profili SIP generici.
+              child: LayoutBuilder(
+                builder: (_, box) {
+                  final docked =
+                      p.viewFlag('fnKeys.open') && box.maxWidth >= 720;
+                  return Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Expanded(
+                        child: AnimatedSectionSwitch(
+                          child: switch (_effectiveSection) {
+                            _Section.extensions => _ExtensionsView(
+                              key: const ValueKey('sec_ext'),
+                              phone: p,
+                              onCall: _call,
+                              onShowLive: p.hasLiveCalls
+                                  ? (ext) {
+                                      _liveFocus = ext;
+                                      _go(_Section.live);
+                                    }
+                                  : null,
+                            ),
+                            _Section.contacts => ContactsView(
+                              key: const ValueKey('sec_contacts'),
+                              phone: p,
+                              onCall: _call,
+                            ),
+                            _Section.history => HistoryView(
+                              key: const ValueKey('sec_history'),
+                              phone: p,
+                              onCall: _call,
+                            ),
+                            _Section.voicemail => VoicemailView(
+                              key: const ValueKey('sec_vm'),
+                              phone: p,
+                              onCall: _call,
+                            ),
+                            _Section.live => LiveCallsView(
+                              key: const ValueKey('sec_live'),
+                              phone: p,
+                              focus: _liveFocus,
+                              onOpenPreferences: () => _openPreferences(5),
+                            ),
+                            _Section.pbxEvents => PbxEventsView(
+                              key: const ValueKey('sec_pbx_events'),
+                              phone: p,
+                              onOpenPreferences: () => _openPreferences(5),
+                              onSelectExtension: (ext) {
+                                _liveFocus = ext;
+                                _go(_Section.live);
+                              },
+                            ),
+                            _Section.preferences => PreferencesView(
+                              key: ValueKey(('sec_prefs', _prefsTab)),
+                              phone: p,
+                              initialTab: _prefsTab,
+                            ),
+                          },
+                        ),
+                      ),
+                      if (docked)
+                        FunctionKeysPanel(
+                          phone: p,
+                          onClose: () => p.setViewFlag('fnKeys.open', false),
+                        ),
+                    ],
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
+        // Finestra di chiamata: in arrivo, in conversazione, ridotta.
+        CallWindow(phone: p),
+        if (p.call == null && p.lastEndedWrapUp != null)
+          Positioned(
+            left: phoneLayout ? DrinSpace.s3 : null,
+            right: phoneLayout ? DrinSpace.s3 : DrinSpace.s4,
+            bottom: phoneLayout ? DrinSpace.s3 : DrinSpace.s4,
+            child: _WrapUpCard(phone: p),
+          ),
+      ],
+    );
+
+    if (phoneLayout) {
+      return Scaffold(
+        key: _scaffoldKey,
+        drawer: Drawer(
+          width: 272,
+          backgroundColor: c.side,
+          child: SafeArea(
+            child: _Sidebar(
+              inDrawer: true,
+              section: _effectiveSection,
+              missed: p.missedUnseen,
+              voicemailNew: p.voicemailUnseen,
+              pbxAlerts: pbxAlerts,
+              showLive: p.hasLiveCalls,
+              live: liveCalls,
+              update: p.updater?.available?.version,
+              onUpdate: () {
+                Navigator.pop(context);
+                showUpdateDialog(context, p, p.updater!);
+              },
+              menu: _menu,
+              onSection: (s) {
+                Navigator.pop(context);
+                _go(s);
+              },
+            ),
+          ),
+        ),
+        bottomNavigationBar: _mobileBottomBar(c, liveCalls),
+        body: SafeArea(bottom: false, child: mainBody),
+      );
+    }
+
     return Scaffold(
+      key: _scaffoldKey,
       body: Row(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -434,138 +588,76 @@ class _HomeScreenState extends State<HomeScreen> {
             section: _effectiveSection,
             missed: p.missedUnseen,
             voicemailNew: p.voicemailUnseen,
-            pbxAlerts: p.connections.fold(0, (s, x) => s + x.liveAlertCount),
+            pbxAlerts: pbxAlerts,
             showLive: p.hasLiveCalls,
             // Conversazioni e squilli in corso su tutti i PBX collegati.
-            live: [for (final x in p.connections) ...x.visibleCalls],
+            live: liveCalls,
             update: p.updater?.available?.version,
             onUpdate: () => showUpdateDialog(context, p, p.updater!),
             menu: _menu,
             onSection: _go,
           ),
-          Expanded(
-            child: Stack(
-              children: [
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    _topBar(c),
-                    AnimatedSize(
-                      duration: DrinMotion.of(context, DrinMotion.base),
-                      curve: DrinMotion.curve,
-                      alignment: Alignment.topCenter,
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          if (p.engineError != null)
-                            _banner(
-                              c,
-                              tr('Motore SIP non avviato: {e}', {
-                                'e': p.engineError!,
-                              }),
-                            ),
-                          if (p.engineError == null &&
-                              p.settings.account == null)
-                            _banner(
-                              c,
-                              tr('Nessun account SIP configurato.'),
-                              action: (tr('Configura'), _openPreferences),
-                            ),
-                          for (final rem in p.dueReminders)
-                            _reminderBanner(c, p, rem),
-                          for (final w in p.readyBusyCallbacks)
-                            _busyCallbackBanner(c, p, w),
-                        ],
-                      ),
-                    ),
-                    Expanded(
-                      // Live Calls sparisce senza eventi o nei profili SIP generici.
-                      child: LayoutBuilder(
-                        builder: (_, box) {
-                          final docked =
-                              p.viewFlag('fnKeys.open') && box.maxWidth >= 720;
-                          return Row(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              Expanded(
-                                child: AnimatedSectionSwitch(
-                                  child: switch (_effectiveSection) {
-                                    _Section.extensions => _ExtensionsView(
-                                      key: const ValueKey('sec_ext'),
-                                      phone: p,
-                                      onCall: _call,
-                                      onShowLive: p.hasLiveCalls
-                                          ? (ext) {
-                                              _liveFocus = ext;
-                                              _go(_Section.live);
-                                            }
-                                          : null,
-                                    ),
-                                    _Section.contacts => ContactsView(
-                                      key: const ValueKey('sec_contacts'),
-                                      phone: p,
-                                      onCall: _call,
-                                    ),
-                                    _Section.history => HistoryView(
-                                      key: const ValueKey('sec_history'),
-                                      phone: p,
-                                      onCall: _call,
-                                    ),
-                                    _Section.voicemail => VoicemailView(
-                                      key: const ValueKey('sec_vm'),
-                                      phone: p,
-                                      onCall: _call,
-                                    ),
-                                    _Section.live => LiveCallsView(
-                                      key: const ValueKey('sec_live'),
-                                      phone: p,
-                                      focus: _liveFocus,
-                                      onOpenPreferences: () =>
-                                          _openPreferences(5),
-                                    ),
-                                    _Section.pbxEvents => PbxEventsView(
-                                      key: const ValueKey('sec_pbx_events'),
-                                      phone: p,
-                                      onOpenPreferences: () =>
-                                          _openPreferences(5),
-                                      onSelectExtension: (ext) {
-                                        _liveFocus = ext;
-                                        _go(_Section.live);
-                                      },
-                                    ),
-                                    _Section.preferences => PreferencesView(
-                                      key: ValueKey(('sec_prefs', _prefsTab)),
-                                      phone: p,
-                                      initialTab: _prefsTab,
-                                    ),
-                                  },
-                                ),
-                              ),
-                              if (docked)
-                                FunctionKeysPanel(
-                                  phone: p,
-                                  onClose: () =>
-                                      p.setViewFlag('fnKeys.open', false),
-                                ),
-                            ],
-                          );
-                        },
-                      ),
-                    ),
-                  ],
-                ),
-                // Finestra di chiamata: in arrivo, in conversazione, ridotta.
-                CallWindow(phone: p),
-                if (p.call == null && p.lastEndedWrapUp != null)
-                  Positioned(
-                    right: DrinSpace.s4,
-                    bottom: DrinSpace.s4,
-                    child: _WrapUpCard(phone: p),
-                  ),
-              ],
+          Expanded(child: mainBody),
+        ],
+      ),
+    );
+  }
+
+  Widget _mobileBottomBar(DrinColors c, List<LiveCall> live) {
+    final items = <(_Section section, IconData icon, String label, int badge)>[
+      (_Section.extensions, Icons.grid_view_rounded, tr('Interni'), 0),
+      if (p.hasLiveCalls)
+        (_Section.live, Icons.graphic_eq_rounded, tr('Live'), live.length),
+      (_Section.contacts, Icons.import_contacts_rounded, tr('Rubrica'), 0),
+      (
+        _Section.history,
+        Icons.history_rounded,
+        tr('Registro chiamate'),
+        p.missedUnseen,
+      ),
+      (
+        _Section.voicemail,
+        Icons.voicemail_rounded,
+        tr('Casella vocale'),
+        p.voicemailUnseen,
+      ),
+    ];
+    final current = items.indexWhere((e) => e.$1 == _effectiveSection);
+    return Container(
+      decoration: BoxDecoration(
+        color: c.side,
+        border: Border(top: BorderSide(color: c.border)),
+      ),
+      child: NavigationBar(
+        height: 64,
+        backgroundColor: c.side,
+        indicatorColor: c.panel,
+        selectedIndex: current < 0 ? 0 : current,
+        labelBehavior: NavigationDestinationLabelBehavior.onlyShowSelected,
+        onDestinationSelected: (i) => _go(items[i].$1),
+        destinations: [
+          for (final item in items)
+            NavigationDestination(
+              icon: item.$4 > 0
+                  ? Badge.count(
+                      count: item.$4,
+                      backgroundColor: item.$1 == _Section.live
+                          ? c.primary
+                          : c.busy,
+                      child: Icon(item.$2, color: c.muted),
+                    )
+                  : Icon(item.$2, color: c.muted),
+              selectedIcon: item.$4 > 0
+                  ? Badge.count(
+                      count: item.$4,
+                      backgroundColor: item.$1 == _Section.live
+                          ? c.primary
+                          : c.busy,
+                      child: Icon(item.$2, color: c.primary),
+                    )
+                  : Icon(item.$2, color: c.primary),
+              label: item.$3,
             ),
-          ),
         ],
       ),
     );
@@ -608,11 +700,13 @@ class _HomeScreenState extends State<HomeScreen> {
         border: Border.all(color: c.primary),
         borderRadius: BorderRadius.circular(10),
       ),
-      child: Row(
+      child: Wrap(
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: 8,
+        runSpacing: 6,
         children: [
           Icon(Icons.notifications_active_rounded, size: 18, color: c.primary),
-          const SizedBox(width: 10),
-          Expanded(child: Text(msg, style: TextStyle(color: c.text))),
+          Text(msg, style: TextStyle(color: c.text)),
           TextButton(
             onPressed: () {
               p.dismissReminder(rem.id as String);
@@ -673,6 +767,7 @@ class _HomeScreenState extends State<HomeScreen> {
               style: DrinText.body.copyWith(color: c.ink),
             ),
           ),
+          const SizedBox(width: DrinSpace.s2),
           FilledButton.icon(
             style: FilledButton.styleFrom(
               backgroundColor: c.free,
@@ -773,7 +868,7 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  Widget _topBar(DrinColors c) {
+  Widget _topBar(DrinColors c, {bool phoneLayout = false}) {
     final reg = p.registration;
     final (dot, label) = switch (reg.status) {
       RegistrationStatus.ok => (c.ok, tr('Registrato')),
@@ -799,7 +894,7 @@ class _HomeScreenState extends State<HomeScreen> {
         : rawNote;
     Widget pill(List<Widget> children) => Container(
       height: 36,
-      padding: const EdgeInsets.symmetric(horizontal: 12),
+      padding: EdgeInsets.symmetric(horizontal: phoneLayout ? 10 : 12),
       decoration: BoxDecoration(
         color: c.field,
         border: Border.all(color: c.border),
@@ -807,134 +902,127 @@ class _HomeScreenState extends State<HomeScreen> {
       ),
       child: Row(mainAxisSize: MainAxisSize.min, children: children),
     );
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
-      decoration: BoxDecoration(
-        color: c.side,
-        border: Border(bottom: BorderSide(color: c.border)),
-      ),
-      child: Row(
-        children: [
-          // Stato della registrazione dell'account: pallino e testo breve.
-          Tooltip(
-            message: tooltip,
-            child: InkWell(
-              onTap: _openPreferences,
-              borderRadius: BorderRadius.circular(999),
-              child: pill([
-                AnimatedContainer(
-                  duration: DrinMotion.of(context, DrinMotion.base),
-                  width: 9,
-                  height: 9,
-                  decoration: BoxDecoration(color: dot, shape: BoxShape.circle),
-                ),
-                const SizedBox(width: 8),
-                Text(label, style: DrinText.detail.copyWith(color: c.ink)),
-              ]),
+    final regWidget = Tooltip(
+      message: tooltip,
+      child: InkWell(
+        onTap: _openPreferences,
+        borderRadius: BorderRadius.circular(999),
+        child: pill([
+          AnimatedContainer(
+            duration: DrinMotion.of(context, DrinMotion.base),
+            width: 9,
+            height: 9,
+            decoration: BoxDecoration(color: dot, shape: BoxShape.circle),
+          ),
+          const SizedBox(width: 8),
+          Flexible(
+            child: Text(
+              label,
+              overflow: TextOverflow.ellipsis,
+              style: DrinText.detail.copyWith(color: c.ink),
             ),
           ),
-          // Presenza del proprio interno: simbolo + colore bastano, testo nel
-          // tooltip. Clic = menu per cambiarla subito (stessa scrittura di
-          // Preferenze > Presenza, solo `presence_status` del proprio interno).
-          if (presence != null) ...[
-            const SizedBox(width: 8),
-            PopupMenuButton<String>(
-              tooltip: '${tr('Stato di presenza')} · ${presence.$3}',
-              position: PopupMenuPosition.under,
-              onSelected: (v) =>
-                  v == 'more' ? _openPreferences(1) : _setPresence(v),
-              itemBuilder: (_) => [
-                for (final st in presenceStatuses)
-                  if (presenceOf(c, st) case final pr?)
-                    PopupMenuItem(
-                      value: st,
-                      height: 40,
-                      enabled: p.ownDetail != null,
-                      child: Row(
-                        children: [
-                          Icon(pr.$1, size: 18, color: pr.$2),
+        ]),
+      ),
+    );
+    final presenceWidget = presence == null
+        ? null
+        : PopupMenuButton<String>(
+            tooltip: '${tr('Stato di presenza')} · ${presence.$3}',
+            position: PopupMenuPosition.under,
+            onSelected: (v) =>
+                v == 'more' ? _openPreferences(1) : _setPresence(v),
+            itemBuilder: (_) => [
+              for (final st in presenceStatuses)
+                if (presenceOf(c, st) case final pr?)
+                  PopupMenuItem(
+                    value: st,
+                    height: 40,
+                    enabled: p.ownDetail != null,
+                    child: Row(
+                      children: [
+                        Icon(pr.$1, size: 18, color: pr.$2),
+                        const SizedBox(width: DrinSpace.s3),
+                        Expanded(child: Text(pr.$3)),
+                        if (st == p.ownPresence) ...[
                           const SizedBox(width: DrinSpace.s3),
-                          Expanded(child: Text(pr.$3)),
-                          if (st == p.ownPresence) ...[
-                            const SizedBox(width: DrinSpace.s3),
-                            Icon(
-                              Icons.check_rounded,
-                              size: 18,
-                              color: c.primary,
-                            ),
-                          ],
+                          Icon(
+                            Icons.check_rounded,
+                            size: 18,
+                            color: c.primary,
+                          ),
                         ],
-                      ),
+                      ],
                     ),
-                const PopupMenuDivider(),
-                PopupMenuItem(
-                  value: 'more',
-                  height: 40,
-                  child: Row(
-                    children: [
-                      Icon(Icons.tune_rounded, size: 18, color: c.muted),
-                      const SizedBox(width: DrinSpace.s3),
-                      Text(tr('Impostazioni di presenza…')),
-                    ],
+                  ),
+              const PopupMenuDivider(),
+              PopupMenuItem(
+                value: 'more',
+                height: 40,
+                child: Row(
+                  children: [
+                    Icon(Icons.tune_rounded, size: 18, color: c.muted),
+                    const SizedBox(width: DrinSpace.s3),
+                    Text(tr('Impostazioni di presenza…')),
+                  ],
+                ),
+              ),
+            ],
+            child: pill([
+              AnimatedSwitcher(
+                duration: DrinMotion.of(context, DrinMotion.base),
+                transitionBuilder: (child, anim) =>
+                    ScaleTransition(scale: anim, child: child),
+                child: Icon(
+                  presence.$1,
+                  key: ValueKey(p.ownPresence),
+                  size: 17,
+                  color: presence.$2,
+                ),
+              ),
+              if (customNote.isNotEmpty && !phoneLayout) ...[
+                const SizedBox(width: 8),
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 140),
+                  child: Text(
+                    customNote,
+                    overflow: TextOverflow.ellipsis,
+                    style: DrinText.detail.copyWith(color: c.ink),
                   ),
                 ),
               ],
-              child: pill([
-                AnimatedSwitcher(
-                  duration: DrinMotion.of(context, DrinMotion.base),
-                  transitionBuilder: (child, anim) =>
-                      ScaleTransition(scale: anim, child: child),
-                  child: Icon(
-                    presence.$1,
-                    key: ValueKey(p.ownPresence),
-                    size: 17,
-                    color: presence.$2,
-                  ),
+            ]),
+          );
+    final autoDndWidget = !p.autoDndActive
+        ? null
+        : () {
+            final target = p.autoDndTargetPresence;
+            final isDnd = target == 'do_not_disturb';
+            final pr = presenceOf(c, target);
+            final badgeColor = isDnd ? c.busy : (pr?.$2 ?? c.busy);
+            final textColor = isDnd ? c.busyText : (pr?.$2 ?? c.busyText);
+            final labelText = isDnd ? 'Auto-DND' : 'Auto · ${pr?.$3 ?? 'DND'}';
+            return Tooltip(
+              message: p.autoDndAlertMessage.isNotEmpty
+                  ? p.autoDndAlertMessage
+                  : tr('Non disturbare automatico attivo'),
+              child: Container(
+                height: 36,
+                padding: const EdgeInsets.symmetric(horizontal: DrinSpace.s3),
+                decoration: BoxDecoration(
+                  color: badgeColor.withValues(alpha: 0.14),
+                  border: Border.all(color: badgeColor),
+                  borderRadius: BorderRadius.circular(DrinRadius.pill),
                 ),
-                if (customNote.isNotEmpty) ...[
-                  const SizedBox(width: 8),
-                  ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 140),
-                    child: Text(
-                      customNote,
-                      overflow: TextOverflow.ellipsis,
-                      style: DrinText.detail.copyWith(color: c.ink),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      pr?.$1 ?? Icons.do_not_disturb_on_rounded,
+                      size: 14,
+                      color: textColor,
                     ),
-                  ),
-                ],
-              ]),
-            ),
-          ],
-          if (p.autoDndActive) ...[
-            const SizedBox(width: 8),
-            () {
-              final target = p.autoDndTargetPresence;
-              final isDnd = target == 'do_not_disturb';
-              final pr = presenceOf(c, target);
-              final badgeColor = isDnd ? c.busy : (pr?.$2 ?? c.busy);
-              final textColor = isDnd ? c.busyText : (pr?.$2 ?? c.busyText);
-              final labelText =
-                  isDnd ? 'Auto-DND' : 'Auto · ${pr?.$3 ?? 'DND'}';
-              return Tooltip(
-                message: p.autoDndAlertMessage.isNotEmpty
-                    ? p.autoDndAlertMessage
-                    : tr('Non disturbare automatico attivo'),
-                child: Container(
-                  height: 36,
-                  padding: const EdgeInsets.symmetric(horizontal: DrinSpace.s3),
-                  decoration: BoxDecoration(
-                    color: badgeColor.withValues(alpha: 0.14),
-                    border: Border.all(color: badgeColor),
-                    borderRadius: BorderRadius.circular(DrinRadius.pill),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        pr?.$1 ?? Icons.do_not_disturb_on_rounded,
-                        size: 14,
-                        color: textColor,
-                      ),
+                    if (!phoneLayout) ...[
                       const SizedBox(width: 4),
                       Text(
                         labelText,
@@ -944,27 +1032,238 @@ class _HomeScreenState extends State<HomeScreen> {
                         ),
                       ),
                     ],
+                  ],
+                ),
+              ),
+            );
+          }();
+    final search = SearchBox(
+      phone: p,
+      onCall: _call,
+      onVideoCall: (n) => p.dial(n, video: true),
+      onOpenMiniHud: phoneLayout ? null : () => _setMiniHud(true),
+      onOpenPreferences: _openPreferences,
+      onSetPresence: _setPresence,
+      focusNode: _searchFocus,
+    );
+    final accountMenu = PopupMenuButton<String>(
+      tooltip: tr('Account'),
+      position: PopupMenuPosition.under,
+      onSelected: (v) => switch (v) {
+        'rename' => _renameProfile(),
+        'logout' => _logout(),
+        'lang:it' => p.setLanguage(AppLang.it),
+        'lang:en' => p.setLanguage(AppLang.en),
+        'theme:system' => p.setThemeMode(ThemeMode.system),
+        'theme:light' => p.setThemeMode(ThemeMode.light),
+        'theme:dark' => p.setThemeMode(ThemeMode.dark),
+        _ => _openPreferences(),
+      },
+      itemBuilder: (_) {
+        // Ogni voce: icona a sinistra, testo, spunta a destra se scelta;
+        // stessi rientri per tutte.
+        PopupMenuItem<String> item(
+          String value,
+          IconData icon,
+          String label, {
+          bool checked = false,
+          bool enabled = true,
+        }) => PopupMenuItem(
+          value: value,
+          enabled: enabled,
+          height: 40,
+          child: Row(
+            children: [
+              Icon(icon, size: 18, color: c.muted),
+              const SizedBox(width: DrinSpace.s3),
+              Expanded(child: Text(label)),
+              if (checked) ...[
+                const SizedBox(width: DrinSpace.s3),
+                Icon(Icons.check_rounded, size: 18, color: c.primary),
+              ],
+            ],
+          ),
+        );
+        return [
+          item('prefs', Icons.tune_rounded, tr('Preferenze')),
+          item('rename', Icons.edit_outlined, tr('Rinomina account…')),
+          const PopupMenuDivider(),
+          // Lingua e tema: si applicano subito, restando dove si è.
+          for (final (l, label) in const [
+            (AppLang.it, 'Italiano'),
+            (AppLang.en, 'English'),
+          ])
+            item(
+              'lang:${l.name}',
+              Icons.translate_rounded,
+              label,
+              checked: appLang.value == l,
+            ),
+          const PopupMenuDivider(),
+          for (final (m, icon, label) in [
+            (
+              ThemeMode.system,
+              Icons.brightness_auto_rounded,
+              tr('Tema di sistema'),
+            ),
+            (ThemeMode.light, Icons.light_mode_rounded, tr('Tema chiaro')),
+            (ThemeMode.dark, Icons.dark_mode_rounded, tr('Tema scuro')),
+          ])
+            item(
+              'theme:${m.name}',
+              icon,
+              label,
+              checked: appThemeMode.value == m,
+            ),
+          const PopupMenuDivider(),
+          item(
+            'logout',
+            Icons.logout_rounded,
+            tr('Esci (logout)'),
+            enabled: p.calls.isEmpty,
+          ),
+        ];
+      },
+      child: Padding(
+        padding: EdgeInsets.symmetric(
+          horizontal: phoneLayout ? 4 : 10,
+          vertical: 4,
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            CircleAvatar(
+              radius: 17,
+              backgroundColor: c.avatar,
+              // Nome della persona dal PBX se c'è ("305" non dà iniziali).
+              child: initialsOrIcon(
+                p.primaryConnection?.directory
+                        .where((e) => e.number == account?.username)
+                        .firstOrNull
+                        ?.name ??
+                    account?.displayName ??
+                    p.settings.profileName,
+                icon: Icons.person_rounded,
+                style: DrinText.label.copyWith(color: c.ink),
+              ),
+            ),
+            if (!phoneLayout) ...[
+              const SizedBox(width: 10),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    account == null
+                        ? tr('Nessun account')
+                        : (account.displayName.isNotEmpty
+                              ? account.displayName
+                              : account.username),
+                    style: TextStyle(
+                      fontWeight: FontWeight.w600,
+                      color: c.text,
+                    ),
+                  ),
+                  Text(
+                    [
+                      if (p.settings.profileName.isNotEmpty)
+                        p.settings.profileName,
+                      account?.domain ?? tr('Configura'),
+                    ].join(' · '),
+                    style: TextStyle(fontSize: 12, color: c.muted),
+                  ),
+                ],
+              ),
+            ],
+            const SizedBox(width: 4),
+            Icon(Icons.expand_more_rounded, size: 18, color: c.muted),
+          ],
+        ),
+      ),
+    );
+
+    if (phoneLayout) {
+      return Container(
+        padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
+        decoration: BoxDecoration(
+          color: c.side,
+          border: Border(bottom: BorderSide(color: c.border)),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                IconButton(
+                  tooltip: tr('Menu'),
+                  style: DrinButtons.iconStyle(
+                    context,
+                    size: DrinButtonSize.sm,
+                    shrinkWrap: true,
+                  ),
+                  onPressed: () => _scaffoldKey.currentState?.openDrawer(),
+                  icon: Icon(
+                    Icons.menu_rounded,
+                    size: DrinButtons.iconOf(DrinButtonSize.md),
+                    color: c.ink,
                   ),
                 ),
-              );
-            }(),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Flexible(child: regWidget),
+                        if (presenceWidget != null) ...[
+                          const SizedBox(width: 6),
+                          presenceWidget,
+                        ],
+                        if (autoDndWidget != null) ...[
+                          const SizedBox(width: 6),
+                          autoDndWidget,
+                        ],
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 6),
+                _functionKeysButton(c),
+                const SizedBox(width: 4),
+                accountMenu,
+              ],
+            ),
+            const SizedBox(height: 8),
+            SizedBox(width: double.infinity, child: search),
+          ],
+        ),
+      );
+    }
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+      decoration: BoxDecoration(
+        color: c.side,
+        border: Border(bottom: BorderSide(color: c.border)),
+      ),
+      child: Row(
+        children: [
+          regWidget,
+          if (presenceWidget != null) ...[
+            const SizedBox(width: 8),
+            presenceWidget,
+          ],
+          if (autoDndWidget != null) ...[
+            const SizedBox(width: 8),
+            autoDndWidget,
           ],
           // Ricerca e account sempre contro il bordo destro: prima Spacer e
           // Flexible si dividevano lo spazio e, con la ricerca al massimo di
           // 420, l'avanzo finiva dopo l'account (vuoto a destra).
           Expanded(
-            child: Align(
-              alignment: Alignment.centerRight,
-              child: SearchBox(
-                phone: p,
-                onCall: _call,
-                onVideoCall: (n) => p.dial(n, video: true),
-                onOpenMiniHud: () => _setMiniHud(true),
-                onOpenPreferences: _openPreferences,
-                onSetPresence: _setPresence,
-                focusNode: _searchFocus,
-              ),
-            ),
+            child: Align(alignment: Alignment.centerRight, child: search),
           ),
           const SizedBox(width: 8),
           _functionKeysButton(c),
@@ -985,139 +1284,7 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
           const SizedBox(width: 4),
           // Account in uso (DECISIONS "Un account vivo alla volta").
-          PopupMenuButton<String>(
-            tooltip: tr('Account'),
-            position: PopupMenuPosition.under,
-            onSelected: (v) => switch (v) {
-              'rename' => _renameProfile(),
-              'logout' => _logout(),
-              'lang:it' => p.setLanguage(AppLang.it),
-              'lang:en' => p.setLanguage(AppLang.en),
-              'theme:system' => p.setThemeMode(ThemeMode.system),
-              'theme:light' => p.setThemeMode(ThemeMode.light),
-              'theme:dark' => p.setThemeMode(ThemeMode.dark),
-              _ => _openPreferences(),
-            },
-            itemBuilder: (_) {
-              // Ogni voce: icona a sinistra, testo, spunta a destra se scelta;
-              // stessi rientri per tutte.
-              PopupMenuItem<String> item(
-                String value,
-                IconData icon,
-                String label, {
-                bool checked = false,
-                bool enabled = true,
-              }) => PopupMenuItem(
-                value: value,
-                enabled: enabled,
-                height: 40,
-                child: Row(
-                  children: [
-                    Icon(icon, size: 18, color: c.muted),
-                    const SizedBox(width: DrinSpace.s3),
-                    Expanded(child: Text(label)),
-                    if (checked) ...[
-                      const SizedBox(width: DrinSpace.s3),
-                      Icon(Icons.check_rounded, size: 18, color: c.primary),
-                    ],
-                  ],
-                ),
-              );
-              return [
-                item('prefs', Icons.tune_rounded, tr('Preferenze')),
-                item('rename', Icons.edit_outlined, tr('Rinomina account…')),
-                const PopupMenuDivider(),
-                // Lingua e tema: si applicano subito, restando dove si è.
-                for (final (l, label) in const [
-                  (AppLang.it, 'Italiano'),
-                  (AppLang.en, 'English'),
-                ])
-                  item(
-                    'lang:${l.name}',
-                    Icons.translate_rounded,
-                    label,
-                    checked: appLang.value == l,
-                  ),
-                const PopupMenuDivider(),
-                for (final (m, icon, label) in [
-                  (
-                    ThemeMode.system,
-                    Icons.brightness_auto_rounded,
-                    tr('Tema di sistema'),
-                  ),
-                  (
-                    ThemeMode.light,
-                    Icons.light_mode_rounded,
-                    tr('Tema chiaro'),
-                  ),
-                  (ThemeMode.dark, Icons.dark_mode_rounded, tr('Tema scuro')),
-                ])
-                  item(
-                    'theme:${m.name}',
-                    icon,
-                    label,
-                    checked: appThemeMode.value == m,
-                  ),
-                const PopupMenuDivider(),
-                item(
-                  'logout',
-                  Icons.logout_rounded,
-                  tr('Esci (logout)'),
-                  enabled: p.calls.isEmpty,
-                ),
-              ];
-            },
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-              child: Row(
-                children: [
-                  CircleAvatar(
-                    radius: 17,
-                    backgroundColor: c.avatar,
-                    // Nome della persona dal PBX se c'è ("305" non dà iniziali).
-                    child: initialsOrIcon(
-                      p.primaryConnection?.directory
-                              .where((e) => e.number == account?.username)
-                              .firstOrNull
-                              ?.name ??
-                          account?.displayName ??
-                          p.settings.profileName,
-                      icon: Icons.person_rounded,
-                      style: DrinText.label.copyWith(color: c.ink),
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        account == null
-                            ? tr('Nessun account')
-                            : (account.displayName.isNotEmpty
-                                  ? account.displayName
-                                  : account.username),
-                        style: TextStyle(
-                          fontWeight: FontWeight.w600,
-                          color: c.text,
-                        ),
-                      ),
-                      Text(
-                        [
-                          if (p.settings.profileName.isNotEmpty)
-                            p.settings.profileName,
-                          account?.domain ?? tr('Configura'),
-                        ].join(' · '),
-                        style: TextStyle(fontSize: 12, color: c.muted),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(width: 4),
-                  Icon(Icons.expand_more_rounded, size: 18, color: c.muted),
-                ],
-              ),
-            ),
-          ),
+          accountMenu,
         ],
       ),
     );
@@ -1136,12 +1303,14 @@ class _Sidebar extends StatelessWidget {
     required this.onSection,
     this.update,
     this.onUpdate,
+    this.inDrawer = false,
   });
   final _Section section;
   final int missed;
   final int voicemailNew;
   final int pbxAlerts;
   final bool showLive;
+  final bool inDrawer;
 
   /// Chiamate in corso sul PBX (badge neutro: è un'informazione, non un avviso).
   final List<LiveCall> live;
@@ -1237,11 +1406,11 @@ class _Sidebar extends StatelessWidget {
     }
 
     return Container(
-      width: 228,
+      width: inDrawer ? double.infinity : 228,
       padding: const EdgeInsets.fromLTRB(12, 20, 12, 20),
       decoration: BoxDecoration(
         color: c.side,
-        border: Border(right: BorderSide(color: c.border)),
+        border: inDrawer ? null : Border(right: BorderSide(color: c.border)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1547,7 +1716,7 @@ class _ExtensionsViewState extends State<_ExtensionsView> {
   /// colonne (densità Centralino).
   SliverGridDelegate get _delegate => SliverGridDelegateWithMaxCrossAxisExtent(
     maxCrossAxisExtent: _compact ? 520 : 300,
-    mainAxisExtent: _compact ? 52 : 114,
+    mainAxisExtent: _compact ? 52 : 120,
     crossAxisSpacing: 10,
     mainAxisSpacing: _compact ? 6 : 10,
   );
@@ -1712,9 +1881,224 @@ class _ExtensionsViewState extends State<_ExtensionsView> {
       );
     }
 
+    final narrow = MediaQuery.sizeOf(context).width < 720;
+    final controls = <Widget>[
+      if (allInGroup.isNotEmpty) ...[
+        _filterChip(
+          c,
+          status: null,
+          tooltip: tr('Tutti gli interni'),
+          symbol: Icon(
+            Icons.grid_view_rounded,
+            size: 14,
+            color: _blfFilter == null ? c.accent : c.muted,
+          ),
+          count: allInGroup.length,
+        ),
+        _filterChip(
+          c,
+          status: BlfStatus.idle,
+          tooltip: tr('Libero'),
+          symbol: dot(c.ok),
+          count: idleCount,
+        ),
+        _filterChip(
+          c,
+          status: BlfStatus.busy,
+          tooltip: tr('Occupato'),
+          symbol: dot(c.busy),
+          count: busyCount,
+        ),
+        if (ringingCount > 0 || _blfFilter == BlfStatus.ringing)
+          _filterChip(
+            c,
+            status: BlfStatus.ringing,
+            tooltip: tr('Squilla'),
+            symbol: Icon(
+              Icons.ring_volume_rounded,
+              size: 14,
+              color: c.ringing,
+            ),
+            count: ringingCount,
+          ),
+        PopupMenuButton<String>(
+          tooltip: tr('Ordina e raggruppa'),
+          style: DrinButtons.iconStyle(
+            context,
+            size: DrinButtonSize.sm,
+            shrinkWrap: true,
+          ),
+          icon: Icon(
+            Icons.sort_rounded,
+            size: DrinButtons.iconOf(DrinButtonSize.sm),
+            color: c.muted,
+          ),
+          position: PopupMenuPosition.under,
+          onSelected: (v) => v == 'byState'
+              ? phone.setViewFlag('ext.byState', !_byState)
+              : phone.setViewPref('ext.sort', v),
+          itemBuilder: (_) {
+            PopupMenuItem<String> item(
+              String v,
+              IconData icon,
+              String label,
+              bool on,
+            ) => PopupMenuItem(
+              value: v,
+              height: 40,
+              child: Row(
+                children: [
+                  Icon(icon, size: 18, color: c.muted),
+                  const SizedBox(width: DrinSpace.s3),
+                  Expanded(child: Text(label)),
+                  if (on)
+                    Icon(
+                      Icons.check_rounded,
+                      size: 18,
+                      color: c.primary,
+                    ),
+                ],
+              ),
+            );
+            return [
+              item(
+                'number',
+                Icons.tag_rounded,
+                tr('Ordina per numero'),
+                _sort == 'number',
+              ),
+              item(
+                'name',
+                Icons.sort_by_alpha_rounded,
+                tr('Ordina per nome'),
+                _sort == 'name',
+              ),
+              item(
+                'status',
+                Icons.call_rounded,
+                tr('Ordina per stato'),
+                _sort == 'status',
+              ),
+              const PopupMenuDivider(),
+              item(
+                'byState',
+                Icons.view_agenda_outlined,
+                tr('Raggruppa per stato'),
+                _byState,
+              ),
+            ];
+          },
+        ),
+        IconButton(
+          tooltip: _compact ? tr('Vista a schede') : tr('Vista a righe'),
+          style: DrinButtons.iconStyle(
+            context,
+            size: DrinButtonSize.sm,
+            shrinkWrap: true,
+          ),
+          onPressed: () => phone.setViewFlag('ext.rows', !_compact),
+          icon: Icon(
+            _compact ? Icons.grid_view_rounded : Icons.view_list_rounded,
+            size: DrinButtons.iconOf(DrinButtonSize.sm),
+            color: c.muted,
+          ),
+        ),
+        IconButton(
+          tooltip: tr('Legenda degli stati'),
+          style: DrinButtons.iconStyle(
+            context,
+            size: DrinButtonSize.sm,
+            shrinkWrap: true,
+          ),
+          onPressed: () => showStatusLegend(context),
+          icon: Icon(
+            Icons.help_outline_rounded,
+            size: DrinButtons.iconOf(DrinButtonSize.sm),
+            color: c.muted,
+          ),
+        ),
+      ],
+      if (_isOrg(phone.selectedGroup))
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Checkbox(
+              value: phone.directMembersOnly,
+              onChanged: (v) => phone.setDirectMembersOnly(v ?? false),
+            ),
+            Text(
+              tr('Solo membri diretti'),
+              style: TextStyle(fontSize: 13, color: c.muted),
+            ),
+          ],
+        ),
+      // Senza pannello reparti, il filtro Preferiti sta nell'intestazione.
+      if (!_hasGroups(phone))
+        IconButton(
+          tooltip: tr('Preferiti'),
+          style: DrinButtons.iconStyle(
+            context,
+            size: DrinButtonSize.sm,
+            shrinkWrap: true,
+          ),
+          isSelected: phone.selectedGroup == PhoneController.favoritesGroup,
+          onPressed: () => phone.selectGroup(
+            phone.selectedGroup == PhoneController.favoritesGroup
+                ? null
+                : PhoneController.favoritesGroup,
+          ),
+          icon: Icon(
+            Icons.star_border_rounded,
+            size: DrinButtons.iconOf(DrinButtonSize.sm),
+            color: c.muted,
+          ),
+          selectedIcon: Icon(
+            Icons.star_rounded,
+            size: DrinButtons.iconOf(DrinButtonSize.sm),
+            color: c.brand,
+          ),
+        ),
+      // Aggiunta manuale solo nel contesto "Tutti gli interni".
+      if (phone.selectedGroup == null)
+        IconButton.filledTonal(
+          tooltip: tr('Aggiungi interno'),
+          style: DrinButtons.iconStyle(
+            context,
+            size: DrinButtonSize.sm,
+            backgroundColor: c.keyBtn,
+            foregroundColor: c.accent,
+            shrinkWrap: true,
+          ),
+          onPressed: () => _add(context),
+          icon: Icon(
+            Icons.person_add_alt_1_rounded,
+            size: DrinButtons.iconOf(DrinButtonSize.sm),
+          ),
+        ),
+    ];
+
+    void openGroupsSheet() => showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: c.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: SizedBox(
+          height: MediaQuery.sizeOf(ctx).height * 0.72,
+          child: _GroupsPanel(
+            phone: phone,
+            inSheet: true,
+            onPick: () => Navigator.of(ctx).pop(),
+          ),
+        ),
+      ),
+    );
+
     final grid = Container(
-      margin: const EdgeInsets.all(16),
-      padding: const EdgeInsets.all(16),
+      margin: EdgeInsets.all(narrow ? 10 : 16),
+      padding: EdgeInsets.all(narrow ? 12 : 16),
       decoration: BoxDecoration(
         color: c.surface,
         border: Border.all(color: c.border),
@@ -1723,236 +2107,76 @@ class _ExtensionsViewState extends State<_ExtensionsView> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Row(
-            children: [
-              Expanded(
-                child: Row(
-                  children: [
-                    Flexible(
-                      child: Text(
-                        _groupTitle(),
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 20,
-                          fontWeight: FontWeight.w700,
-                          letterSpacing: -0.2,
-                          color: c.text,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    CountBadge(list.length),
-                  ],
-                ),
-              ),
-              if (allInGroup.isNotEmpty) ...[
-                _filterChip(
-                  c,
-                  status: null,
-                  tooltip: tr('Tutti gli interni'),
-                  symbol: Icon(
-                    Icons.grid_view_rounded,
-                    size: 14,
-                    color: _blfFilter == null ? c.accent : c.muted,
-                  ),
-                  count: allInGroup.length,
-                ),
-                _filterChip(
-                  c,
-                  status: BlfStatus.idle,
-                  tooltip: tr('Libero'),
-                  symbol: dot(c.ok),
-                  count: idleCount,
-                ),
-                _filterChip(
-                  c,
-                  status: BlfStatus.busy,
-                  tooltip: tr('Occupato'),
-                  symbol: dot(c.busy),
-                  count: busyCount,
-                ),
-                if (ringingCount > 0 || _blfFilter == BlfStatus.ringing)
-                  _filterChip(
-                    c,
-                    status: BlfStatus.ringing,
-                    tooltip: tr('Squilla'),
-                    symbol: Icon(
-                      Icons.ring_volume_rounded,
-                      size: 14,
-                      color: c.ringing,
-                    ),
-                    count: ringingCount,
-                  ),
-                PopupMenuButton<String>(
-                  tooltip: tr('Ordina e raggruppa'),
-                  style: DrinButtons.iconStyle(
-                    context,
-                    size: DrinButtonSize.sm,
-                    shrinkWrap: true,
-                  ),
-                  icon: Icon(
-                    Icons.sort_rounded,
-                    size: DrinButtons.iconOf(DrinButtonSize.sm),
-                    color: c.muted,
-                  ),
-                  position: PopupMenuPosition.under,
-                  onSelected: (v) => v == 'byState'
-                      ? phone.setViewFlag('ext.byState', !_byState)
-                      : phone.setViewPref('ext.sort', v),
-                  itemBuilder: (_) {
-                    PopupMenuItem<String> item(
-                      String v,
-                      IconData icon,
-                      String label,
-                      bool on,
-                    ) => PopupMenuItem(
-                      value: v,
-                      height: 40,
-                      child: Row(
-                        children: [
-                          Icon(icon, size: 18, color: c.muted),
-                          const SizedBox(width: DrinSpace.s3),
-                          Expanded(child: Text(label)),
-                          if (on)
-                            Icon(
-                              Icons.check_rounded,
-                              size: 18,
-                              color: c.primary,
-                            ),
-                        ],
-                      ),
-                    );
-                    return [
-                      item(
-                        'number',
-                        Icons.tag_rounded,
-                        tr('Ordina per numero'),
-                        _sort == 'number',
-                      ),
-                      item(
-                        'name',
-                        Icons.sort_by_alpha_rounded,
-                        tr('Ordina per nome'),
-                        _sort == 'name',
-                      ),
-                      item(
-                        'status',
-                        Icons.call_rounded,
-                        tr('Ordina per stato'),
-                        _sort == 'status',
-                      ),
-                      const PopupMenuDivider(),
-                      item(
-                        'byState',
-                        Icons.view_agenda_outlined,
-                        tr('Raggruppa per stato'),
-                        _byState,
-                      ),
-                    ];
-                  },
-                ),
-                const SizedBox(width: DrinSpace.s1),
-                IconButton(
-                  tooltip: _compact
-                      ? tr('Vista a schede')
-                      : tr('Vista a righe'),
-                  style: DrinButtons.iconStyle(
-                    context,
-                    size: DrinButtonSize.sm,
-                    shrinkWrap: true,
-                  ),
-                  onPressed: () => phone.setViewFlag('ext.rows', !_compact),
-                  icon: Icon(
-                    _compact
-                        ? Icons.grid_view_rounded
-                        : Icons.view_list_rounded,
-                    size: DrinButtons.iconOf(DrinButtonSize.sm),
-                    color: c.muted,
-                  ),
-                ),
-                const SizedBox(width: DrinSpace.s1),
-                IconButton(
-                  tooltip: tr('Legenda degli stati'),
-                  style: DrinButtons.iconStyle(
-                    context,
-                    size: DrinButtonSize.sm,
-                    shrinkWrap: true,
-                  ),
-                  onPressed: () => showStatusLegend(context),
-                  icon: Icon(
-                    Icons.help_outline_rounded,
-                    size: DrinButtons.iconOf(DrinButtonSize.sm),
-                    color: c.muted,
-                  ),
-                ),
-              ],
-              if (_isOrg(phone.selectedGroup))
-                Padding(
-                  padding: const EdgeInsets.only(right: 8),
+          if (narrow) ...[
+            Row(
+              children: [
+                Expanded(
                   child: Row(
                     children: [
-                      Checkbox(
-                        value: phone.directMembersOnly,
-                        onChanged: (v) =>
-                            phone.setDirectMembersOnly(v ?? false),
+                      Flexible(
+                        child: Text(
+                          _groupTitle(),
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 18,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: -0.2,
+                            color: c.text,
+                          ),
+                        ),
                       ),
-                      Text(
-                        tr('Solo membri diretti'),
-                        style: TextStyle(fontSize: 13, color: c.muted),
-                      ),
+                      const SizedBox(width: 8),
+                      CountBadge(list.length),
                     ],
                   ),
                 ),
-              // Senza pannello reparti, il filtro Preferiti sta nell'intestazione.
-              if (!_hasGroups(phone)) ...[
-                const SizedBox(width: DrinSpace.s1),
-                IconButton(
-                  tooltip: tr('Preferiti'),
-                  style: DrinButtons.iconStyle(
-                    context,
-                    size: DrinButtonSize.sm,
-                    shrinkWrap: true,
+                if (_hasGroups(phone))
+                  OutlinedButton.icon(
+                    onPressed: openGroupsSheet,
+                    icon: const Icon(Icons.account_tree_outlined, size: 16),
+                    label: Text(tr('Reparti')),
                   ),
-                  isSelected:
-                      phone.selectedGroup == PhoneController.favoritesGroup,
-                  onPressed: () => phone.selectGroup(
-                    phone.selectedGroup == PhoneController.favoritesGroup
-                        ? null
-                        : PhoneController.favoritesGroup,
-                  ),
-                  icon: Icon(
-                    Icons.star_border_rounded,
-                    size: DrinButtons.iconOf(DrinButtonSize.sm),
-                    color: c.muted,
-                  ),
-                  selectedIcon: Icon(
-                    Icons.star_rounded,
-                    size: DrinButtons.iconOf(DrinButtonSize.sm),
-                    color: c.brand,
-                  ),
-                ),
               ],
-              // Aggiunta manuale solo nel contesto "Tutti gli interni".
-              if (phone.selectedGroup == null) ...[
-                const SizedBox(width: DrinSpace.s1),
-                IconButton.filledTonal(
-                  tooltip: tr('Aggiungi interno'),
-                  style: DrinButtons.iconStyle(
-                    context,
-                    size: DrinButtonSize.sm,
-                    backgroundColor: c.keyBtn,
-                    foregroundColor: c.accent,
-                    shrinkWrap: true,
-                  ),
-                  onPressed: () => _add(context),
-                  icon: Icon(
-                    Icons.person_add_alt_1_rounded,
-                    size: DrinButtons.iconOf(DrinButtonSize.sm),
-                  ),
-                ),
-              ],
+            ),
+            if (controls.isNotEmpty) ...[
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: controls,
+              ),
             ],
-          ),
+          ] else
+            Row(
+              children: [
+                Expanded(
+                  child: Row(
+                    children: [
+                      Flexible(
+                        child: Text(
+                          _groupTitle(),
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 20,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: -0.2,
+                            color: c.text,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      CountBadge(list.length),
+                    ],
+                  ),
+                ),
+                Wrap(
+                  spacing: DrinSpace.s1,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: controls,
+                ),
+              ],
+            ),
           const SizedBox(height: 14),
           Expanded(
             child: AnimatedSectionSwitch(
@@ -1963,6 +2187,7 @@ class _ExtensionsViewState extends State<_ExtensionsView> {
                         tr(
                           'Nessun interno. Aggiungi quelli che chiami più spesso.',
                         ),
+                        textAlign: TextAlign.center,
                         style: TextStyle(color: c.muted),
                       ),
                     )
@@ -2005,7 +2230,7 @@ class _ExtensionsViewState extends State<_ExtensionsView> {
       ),
     );
     // Pannello reparti solo se un PBX li fornisce: di default non c'è (DECISIONS 2026-10-28).
-    if (!_hasGroups(phone)) return grid;
+    if (!_hasGroups(phone) || narrow) return grid;
     return Row(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -2366,8 +2591,14 @@ class _TreeRow {
 }
 
 class _GroupsPanel extends StatefulWidget {
-  const _GroupsPanel({required this.phone});
+  const _GroupsPanel({
+    required this.phone,
+    this.inSheet = false,
+    this.onPick,
+  });
   final PhoneController phone;
+  final bool inSheet;
+  final VoidCallback? onPick;
 
   @override
   State<_GroupsPanel> createState() => _GroupsPanelState();
@@ -2469,7 +2700,10 @@ class _GroupsPanelState extends State<_GroupsPanel> {
           color: Colors.transparent,
           child: InkWell(
             borderRadius: BorderRadius.circular(DrinRadius.control),
-            onTap: () => phone.selectGroup(r.key),
+            onTap: () {
+              phone.selectGroup(r.key);
+              widget.onPick?.call();
+            },
             child: SizedBox(
               height: 36,
               child: Row(
@@ -2544,7 +2778,10 @@ class _GroupsPanelState extends State<_GroupsPanel> {
       borderRadius: BorderRadius.circular(8),
       child: InkWell(
         borderRadius: BorderRadius.circular(8),
-        onTap: () => phone.selectGroup(PhoneController.favoritesGroup),
+        onTap: () {
+          phone.selectGroup(PhoneController.favoritesGroup);
+          widget.onPick?.call();
+        },
         child: SizedBox(
           height: 42,
           child: Row(
@@ -2580,12 +2817,12 @@ class _GroupsPanelState extends State<_GroupsPanel> {
     final syncing = phone.connections.any((x) => x.syncing);
     final allSelected = phone.selectedGroup == null;
     return Container(
-      width: 260,
-      margin: const EdgeInsets.fromLTRB(16, 16, 0, 16),
+      width: widget.inSheet ? double.infinity : 260,
+      margin: widget.inSheet ? EdgeInsets.zero : const EdgeInsets.fromLTRB(16, 16, 0, 16),
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
         color: c.surface,
-        border: Border.all(color: c.border),
+        border: widget.inSheet ? null : Border.all(color: c.border),
         borderRadius: BorderRadius.circular(14),
       ),
       child: Column(
@@ -2596,7 +2833,10 @@ class _GroupsPanelState extends State<_GroupsPanel> {
             borderRadius: BorderRadius.circular(8),
             child: InkWell(
               borderRadius: BorderRadius.circular(8),
-              onTap: () => phone.selectGroup(null),
+              onTap: () {
+                phone.selectGroup(null);
+                widget.onPick?.call();
+              },
               child: SizedBox(
                 height: 42,
                 child: Row(
